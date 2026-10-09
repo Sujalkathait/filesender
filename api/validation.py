@@ -91,8 +91,6 @@ def validate_upload_form(form: dict) -> dict:
     raw_max = form.get("max_downloads")
     default_max = 1 if burn_on_read else DEFAULT_MAX_DOWNLOADS
     max_downloads = _to_int(raw_max, default_max, 0, 100, "max_downloads")
-    if burn_on_read and (raw_max is None or raw_max == "" or raw_max == "10"):
-        max_downloads = 1
 
     max_seconds_limit = int(MAX_EXPIRY_HOURS * 3600)
     expiry_seconds_val = form.get("expiry_seconds")

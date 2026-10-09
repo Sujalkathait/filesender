@@ -96,27 +96,27 @@
 
 [data-theme="dark"],
 .dark {
-  /* Dedicated Dark Palette (Deep Slate & Zinc) */
-  --bg-app: #09090B;
-  --bg-surface: #121215;
-  --bg-surface-elevated: #18181C;
-  --bg-subtle: #1E1E24;
-  --bg-muted: #27272F;
+  /* Dedicated Dark Palette (Deep Navy) */
+  --bg-app: #0B1120;
+  --bg-surface: #111827;
+  --bg-surface-elevated: #1F2937;
+  --bg-subtle: #374151;
+  --bg-muted: #4B5563;
 
   /* High-Contrast Dark Typography */
-  --fg-default: #F4F4F6;
+  --fg-default: #F8FAFC;
   --fg-muted: #94A3B8;
   --fg-subtle: #64748B;
-  --fg-inverse: #09090B;
+  --fg-inverse: #0B1120;
 
-  /* Single Primary Accent (Crisp Signal Blue in Dark Mode) */
-  --accent: #2563EB;
-  --accent-hover: #3B82F6;
-  --accent-active: #1D4ED8;
-  --accent-subtle: rgba(37, 99, 235, 0.15);
-  --accent-border: rgba(37, 99, 235, 0.35);
+  /* Single Primary Accent (Vibrant Cyan/Blue in Dark Mode) */
+  --accent: #3B82F6;
+  --accent-hover: #60A5FA;
+  --accent-active: #2563EB;
+  --accent-subtle: rgba(59, 130, 246, 0.15);
+  --accent-border: rgba(59, 130, 246, 0.35);
   --accent-fg: #FFFFFF;
-  --accent-ring: rgba(59, 130, 246, 0.45);
+  --accent-ring: rgba(96, 165, 250, 0.45);
 
   /* Semantic Feedback Tokens */
   --success: #10B981;
@@ -135,11 +135,11 @@
   --danger-fg: #F87171;
 
   /* Borders & Dividers */
-  --border-subtle: #18181C;
-  --border-default: #27272E;
-  --border-strong: #3F3F4A;
-  --overlay: rgba(0, 0, 0, 0.75);
-  --glass-bg: rgba(18, 18, 21, 0.85);
+  --border-subtle: #1F2937;
+  --border-default: #374151;
+  --border-strong: #4B5563;
+  --overlay: rgba(3, 7, 18, 0.75);
+  --glass-bg: rgba(17, 24, 39, 0.85);
 
   /* Shadows (Dark Mode Ambient Glow) */
   --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.4);

@@ -119,7 +119,6 @@ export function SenderHistoryDashboard({ onSelectTransferForQR, activeTransferId
 
   const usedMb = userStorage ? userStorage.used_mb : 0;
   const maxMb = userStorage ? userStorage.max_mb : 1024;
-  const usedPercent = userStorage ? userStorage.used_percentage : 0;
 
   return (
     <div className="sender-history-section animate-in" aria-label="Active Transfers Dashboard">
@@ -157,48 +156,11 @@ export function SenderHistoryDashboard({ onSelectTransferForQR, activeTransferId
         </div>
       </div>
 
-      {/* Live Personal Quota Telemetry Strip */}
-      <div style={{
-        padding: '12px 14px',
-        marginBottom: 14,
-        borderRadius: '10px',
-        background: 'var(--bg-surface, #ffffff)',
-        border: '1px solid var(--border-default, #e2e8f0)',
-        boxShadow: '0 1px 3px rgba(0,0,0,0.02)'
-      }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-          <span style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--fg-default)' }}>
-            Personal Storage Quota (Independent 1 GB)
-          </span>
-          <span style={{ fontSize: '0.78rem', fontWeight: 600, color: usedPercent > 80 ? 'var(--danger-fg, #ef4444)' : 'var(--fg-muted)' }}>
-            {usedMb} MB / {maxMb} MB ({usedPercent}%)
-          </span>
+      {storageMessage && (
+        <div style={{ padding: '0 8px 12px', fontSize: '0.76rem', color: 'var(--success-fg, #10b981)', fontWeight: 500 }}>
+          ✓ {storageMessage}
         </div>
-        <div style={{
-          height: 6,
-          background: 'var(--border-subtle, #e2e8f0)',
-          borderRadius: 3,
-          overflow: 'hidden',
-          position: 'relative'
-        }}>
-          <div style={{
-            width: `${Math.min(100, usedPercent)}%`,
-            height: '100%',
-            background: usedPercent > 80 ? 'var(--danger-fg, #ef4444)' : 'var(--accent, #0066ff)',
-            borderRadius: 3,
-            transition: 'width 0.3s ease'
-          }} />
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 6, fontSize: '0.74rem', color: 'var(--fg-muted)' }}>
-          <span>Your uploads do not affect other users.</span>
-          <span>Auto-wiped on expiry (15s–3 min default).</span>
-        </div>
-        {storageMessage && (
-          <div style={{ marginTop: 6, fontSize: '0.76rem', color: 'var(--success-fg, #10b981)', fontWeight: 500 }}>
-            ✓ {storageMessage}
-          </div>
-        )}
-      </div>
+      )}
 
       <div className="sender-history-grid">
         {history.map((item) => {
