@@ -15,7 +15,7 @@
 [![Vercel](https://img.shields.io/badge/Deploy-Vercel-000000?style=for-the-badge&logo=vercel&logoColor=white)](https://vercel.com/)
 
 ### 🌐 Live Application
-**Website:** [https://filesender-coral.vercel.app/](https://filesender-coral.vercel.app/)  
+**Website:** [https://filenexa.vercel.app/](https://filenexa.vercel.app/)  
 **GitHub Repository:** [https://github.com/Sujalkathait/filesender](https://github.com/Sujalkathait/filesender)  
 **Architected & Built by:** **Sujal Kathait**  
 
