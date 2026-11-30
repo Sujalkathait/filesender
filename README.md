@@ -1,6 +1,6 @@
 <div align="center">
 
-# 🔒 FileShare
+# 🔒 Filenexa
 
 ### Ultra-Fast, Zero-Knowledge Encrypted File Transfer
 **Send files directly between devices with End-to-End Encryption, Stream Processing, and Self-Destruction**
