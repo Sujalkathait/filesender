@@ -21,13 +21,13 @@ export const Navbar = memo(function Navbar({
   return (
     <nav className="navbar" aria-label="Main Navigation">
       <div className="navbar-container">
-        <Link to="/" className="nav-brand" aria-label="FileShare Home">
+        <Link to="/" className="nav-brand" aria-label="FileNexa Home">
           <div className="nav-brand-icon">
-            <img src={brandLogo} alt="FileShare Logo" className="brand-logo-img" />
+            <img src={brandLogo} alt="FileNexa Logo" className="brand-logo-img" />
           </div>
           <div className="brand-title-group">
-            <span className="brand-text">FileShare</span>
-            <span className="brand-quote-badge">Send, Share and Done</span>
+            <span className="brand-text">FileNexa</span>
+            <span className="brand-quote-badge">Zero Storage • Direct P2P</span>
           </div>
         </Link>
 

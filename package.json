@@ -1,8 +1,32 @@
 {
-  "name": "fileshare",
-  "version": "2.4.0",
-  "private": true,
+  "name": "fileshare-p2p",
+  "version": "3.0.0",
+  "private": false,
+  "description": "Zero-server-storage, unlimited-size end-to-end encrypted P2P file transfer",
+  "bin": {
+    "fileshare": "./bin/cli.js"
+  },
+  "files": [
+    "bin",
+    "api",
+    "frontend/dist",
+    "pyproject.toml",
+    "requirements.txt",
+    "README.md"
+  ],
   "scripts": {
-    "build": "cd frontend && npm install && npm run build"
-  }
+    "build": "cd frontend && npm install && npm run build",
+    "dev": "cd frontend && npm run dev",
+    "start": "node bin/cli.js",
+    "test": "pytest -q && node tests/crypto-roundtrip.mjs && node tests/preview-and-states.test.mjs && node tests/smart-optimizer.test.mjs"
+  },
+  "keywords": [
+    "p2p",
+    "webrtc",
+    "file-transfer",
+    "e2ee",
+    "zero-storage",
+    "aes-256-gcm"
+  ],
+  "license": "MIT"
 }

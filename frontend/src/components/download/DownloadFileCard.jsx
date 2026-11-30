@@ -61,13 +61,14 @@ export function DownloadFileCard({
         : Math.max(0, maxDownloads - downloadCount));
   const isDownExhausted = downloadsRemaining <= 0;
 
+  const isP2P = Boolean(fileInfo.is_p2p || fileInfo.zero_server_storage);
   const expiresAtVal = fileInfo.expiresAt || fileInfo.expires_at;
   const expiresTimestamp = expiresAtVal ? new Date(expiresAtVal).getTime() : 0;
-  const remainingMillis = Math.max(0, expiresTimestamp - now);
+  const remainingMillis = expiresTimestamp > 0 ? Math.max(0, expiresTimestamp - now) : 0;
   const totalSeconds = Math.floor(remainingMillis / 1000);
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
-  const isExpired = remainingMillis <= 0;
+  const isExpired = expiresTimestamp > 0 && remainingMillis <= 0;
 
   useEffect(() => {
     if (isExpired && onExpire) {
@@ -105,9 +106,13 @@ export function DownloadFileCard({
           </span>
         </div>
         <div className="telemetry-card">
-          <span className="telemetry-label">Time Remaining</span>
-          <span className={`telemetry-val ${totalSeconds < 15 ? 'text-warning' : 'text-primary'}`}>
-            <Clock size={13} /> {isExpired ? 'Expired' : `${minutes}m ${seconds < 10 ? '0' : ''}${seconds}s`}
+          <span className="telemetry-label">{isP2P ? 'Storage' : 'Time Remaining'}</span>
+          <span className={`telemetry-val ${isP2P ? 'text-success' : totalSeconds < 15 ? 'text-warning' : 'text-primary'}`}>
+            {isP2P ? (
+              <><ShieldCheck size={13} /> Zero Server</>
+            ) : (
+              <><Clock size={13} /> {isExpired ? 'Expired' : `${minutes}m ${seconds < 10 ? '0' : ''}${seconds}s`}</>
+            )}
           </span>
         </div>
         <div className="telemetry-card">
@@ -132,22 +137,26 @@ export function DownloadFileCard({
       )}
 
       {/* Burn After Read Alert */}
-      {isBurn && !isBurned && (
+      {(isBurn || isP2P) && !isBurned && (
         <div className="burn-banner">
           <Flame size={20} className="burn-icon" />
           <div>
-            <strong className="burn-title">Burn After Read Active</strong>
+            <strong className="burn-title">
+              {isP2P ? 'Direct P2P • Zero Server Storage' : 'Burn After Read Active'}
+            </strong>
             <span className="burn-copy">
-              This file permanently self-destructs from the server immediately after your download finishes.
+              {isP2P
+                ? 'Streaming directly from the sender’s browser with AES-256-GCM encryption. Click Receive & Save to stream directly to disk.'
+                : 'This file permanently self-destructs from the server immediately after your download finishes.'}
             </span>
           </div>
         </div>
       )}
 
-      {p2pStatus && (p2pState === 'waiting' || p2pState === 'connected') && (
+      {p2pStatus && (p2pState === 'waiting' || p2pState === 'connected' || p2pState === 'manifest_ready') && (
         <div className="status-message info" style={{ marginBottom: 16 }}>
           <Radio size={16} />
-          <span>{p2pStatus} REST download below still works.</span>
+          <span>{p2pStatus}</span>
         </div>
       )}
 

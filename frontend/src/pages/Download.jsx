@@ -1,29 +1,27 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { Download, ArrowLeft, Search, Flame, ShieldAlert } from 'lucide-react';
+import { Download, ArrowLeft, Radio, ShieldCheck } from 'lucide-react';
 import { parseTransferCode, extractKeyFromUrl } from '../crypto';
 import { TransferStateMachine, TransferState } from '../stateMachine';
 import { PreviewManager } from '../previewManager';
 import { useDownload } from '../hooks/useDownload';
 import { useP2PSession } from '../hooks/useP2PSession';
 import { FileInfoSkeleton } from '../components/Skeletons';
-import { EmptyState, ErrorAlert } from '../components/FeedbackStates';
+import { ErrorAlert } from '../components/FeedbackStates';
 
 import { CodeSearchInput } from '../components/download/CodeSearchInput';
 import { DownloadFileCard } from '../components/download/DownloadFileCard';
 import { DecryptedFilesList } from '../components/download/DecryptedFilesList';
 import { FilePreviewModal } from '../components/download/FilePreviewModal';
-import { ExpiredFileCard } from '../components/download/ExpiredFileCard';
 
 /**
  * Download Page Orchestrator Component
- * Primary Responsibility: Manage state for download workflows, orchestrating 6-digit code search, decrypting, previewing, and saving.
+ * Manages P2P receiving: 6-digit code entry, live peer connection, decryption, preview, and saving.
  */
 function DownloadPage() {
   const { fileId: urlFileId } = useParams();
   const navigate = useNavigate();
   const [stateMachine] = useState(() => new TransferStateMachine(TransferState.IDLE));
-  const [currentState, setCurrentState] = useState(TransferState.IDLE);
   const [statusMessage, setStatusMessage] = useState('Ready');
   const [codeInput, setCodeInput] = useState(urlFileId || '');
 
@@ -40,6 +38,9 @@ function DownloadPage() {
 
   const previewManagerRef = useRef(null);
 
+  const p2pSession = useP2PSession();
+  const { p2pStatus, p2pState, stopP2P } = p2pSession;
+
   const {
     fileInfo,
     isLoading,
@@ -47,24 +48,16 @@ function DownloadPage() {
     progress,
     error,
     success,
-    isBurned,
-    isExpired,
-    expiredReason,
-    expiredMessage,
     manualKey,
     needsKey,
     decryptedFiles,
-    decryptedBlobUrl,
     setManualKey,
     searchCode,
     executeDownload,
     downloadSingleFile,
     downloadAllFiles,
-    resetDownloadState,
-    revokeDecryptedUrl
-  } = useDownload(stateMachine);
-
-  const { p2pStatus, p2pState, startP2P, stopP2P } = useP2PSession();
+    resetDownloadState
+  } = useDownload(stateMachine, p2pSession);
 
   // Initialize Preview Manager
   useEffect(() => {
@@ -83,16 +76,14 @@ function DownloadPage() {
   }, []);
 
   useEffect(() => {
-    stateMachine.onStateChange = ({ currentState: nextState, userMessage }) => {
-      setCurrentState(nextState);
+    stateMachine.onStateChange = ({ userMessage }) => {
       setStatusMessage(userMessage);
     };
   }, [stateMachine]);
 
   useEffect(() => {
-    if (fileInfo?.id) startP2P(fileInfo.id, 'receiver');
     return () => stopP2P();
-  }, [fileInfo?.id, startP2P, stopP2P]);
+  }, [stopP2P]);
 
   // Auto-search when arriving with ?code=... in the URL
   useEffect(() => {
@@ -144,7 +135,6 @@ function DownloadPage() {
 
   const handleNewSearch = () => {
     closeAndRevokePreview();
-    revokeDecryptedUrl();
     resetDownloadState();
     setCodeInput('');
     stateMachine.transitionTo(TransferState.IDLE);
@@ -202,17 +192,8 @@ function DownloadPage() {
       {/* Loading Skeletons */}
       {isLoading && <FileInfoSkeleton />}
 
-      {/* Expired / Limit Reached / Burned State */}
-      {isExpired && !isLoading && (
-        <ExpiredFileCard
-          reason={expiredReason}
-          customMessage={expiredMessage}
-          onNewSearch={handleNewSearch}
-        />
-      )}
-
-      {/* General Error state (only if not expired) */}
-      {error && !isLoading && !isExpired && (
+      {/* General Error state */}
+      {error && !isLoading && (
         <ErrorAlert
           message={error}
           onRetry={codeInput ? () => handleSearchCode(codeInput) : null}
@@ -220,24 +201,24 @@ function DownloadPage() {
       )}
 
       {/* Subtle security indicators when idle */}
-      {!fileInfo && !isLoading && !error && !isExpired && !success && !isBurned && (
+      {!fileInfo && !isLoading && !error && !success && (
         <div className="upload-trust-strip animate-in">
           <div className="trust-strip-item">
-            <ShieldAlert size={15} className="text-primary" />
+            <ShieldCheck size={15} className="text-primary" />
             <span>Browser-Based AES-256 Decryption</span>
           </div>
           <div className="trust-strip-item">
-            <Flame size={15} className="text-amber-500" />
-            <span>Permanent Auto-Purge Upon Download</span>
+            <Radio size={15} className="text-emerald-500" />
+            <span>Direct P2P • Zero Server Storage</span>
           </div>
         </div>
       )}
 
       {/* Active Download Details Card */}
-      {fileInfo && !success && !isExpired && (
+      {fileInfo && !success && (
         <DownloadFileCard
           fileInfo={fileInfo}
-          isBurned={isBurned}
+          isBurned={false}
           p2pStatus={p2pStatus}
           p2pState={p2pState}
           needsKey={needsKey}
@@ -256,8 +237,7 @@ function DownloadPage() {
         <DecryptedFilesList
           decryptedFiles={decryptedFiles}
           fileInfo={fileInfo}
-          isBurned={isBurned}
-          decryptedBlobUrl={decryptedBlobUrl}
+          isBurned={false}
           onDownloadSingleFile={downloadSingleFile}
           onDownloadAllFiles={downloadAllFiles}
           onOpenPreview={handleOpenBundlePreview}

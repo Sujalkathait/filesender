@@ -1,7 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import {
-  CheckCircle2, Copy, Trash2, Plus, Flame, Key, Clock,
+  CheckCircle2, Copy, Trash2, Plus, Radio, Key,
   ShieldCheck, Eye, FileText, Check, Shield, QrCode, Maximize2
 } from 'lucide-react';
 import { formatBytes } from '../../utils/format';
@@ -30,33 +30,9 @@ export function ShareResultCard({
   onPreviewFile,
   p2pState = 'idle'
 }) {
-  const [now, setNow] = useState(Date.now());
   const [showQRModal, setShowQRModal] = useState(false);
 
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
-
   if (!result) return null;
-
-  const isBurn = Boolean(result.burnOnRead ?? result.burn_on_read) || result.maxDownloads === 1;
-  const expiresAtVal = result.expiresAt || result.expires_at;
-  const createdAtVal = result.createdAt || result.created_at;
-  const expiresTimestamp = expiresAtVal ? new Date(expiresAtVal).getTime() : 0;
-  const createdTimestamp = createdAtVal ? new Date(createdAtVal).getTime() : 0;
-  const remainingMillis = Math.max(0, expiresTimestamp - now);
-  const totalSeconds = Math.floor(remainingMillis / 1000);
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  const isExpired = remainingMillis <= 0;
-
-  const initialDuration = Math.max(
-    15,
-    expiresTimestamp && createdTimestamp && expiresTimestamp > createdTimestamp
-      ? Math.round((expiresTimestamp - createdTimestamp) / 1000)
-      : (Number(result.expiry_seconds) || Number(result.expiryHours) || 60)
-  );
 
 
 
@@ -68,25 +44,31 @@ export function ShareResultCard({
           <CheckCircle2 size={28} className="result-success-icon" />
         </div>
         <div className="result-header-text">
-          <h3 className="result-title">Encrypted &amp; Ready to Share!</h3>
+          <h3 className="result-title">
+            {p2pState === 'complete'
+              ? 'P2P Transfer Complete!'
+              : p2pState === 'transferring'
+              ? 'Streaming Directly to Peer...'
+              : p2pState === 'connected'
+              ? 'Peer Connected — Ready to Stream'
+              : 'Ready for Direct P2P Transfer!'}
+          </h3>
           <p className="result-subtitle">
-            Your file was encrypted in your browser with zero server keys. Share the 6-digit code below to transfer.
+            Zero server storage — keep this tab open while your receiver enters the 6-digit code below.
           </p>
         </div>
       </div>
 
-      {/* Burn After Read Alert */}
-      {isBurn && (
-        <div className="burn-banner">
-          <Flame size={20} className="burn-icon" />
-          <div>
-            <strong className="burn-title">Burn After Read Active</strong>
-            <span className="burn-copy">
-              Permanently self-destructs and unlinks from server disk immediately once downloaded.
-            </span>
-          </div>
+      {/* Zero Server Storage Banner */}
+      <div className="burn-banner">
+        <Radio size={20} className="burn-icon" />
+        <div>
+          <strong className="burn-title">Zero Server Storage • Direct P2P Stream</strong>
+          <span className="burn-copy">
+            Files stream directly from your device to the receiver with AES-256-GCM encryption. No size limit and no time limit.
+          </span>
         </div>
-      )}
+      </div>
 
       {/* ── ORGANIZED SENDER TELEMETRY BOXES (4 CLEAN CARDS) ── */}
       <div className="sender-dashboard-grid-7 sender-dashboard-grid-4">
@@ -216,37 +198,40 @@ export function ShareResultCard({
           </span>
         </div>
 
-        {/* BOX 3: EXPIRY COUNTDOWN */}
+        {/* BOX 3: LIVE P2P CONNECTION STATUS (NO TIME LIMIT) */}
         <div className="dashboard-box box-expiry-time">
           <div className="dashboard-box-header">
             <div className="box-header-title">
-              <Clock size={16} className="box-header-icon" />
-              <span>3. Expiry Countdown</span>
+              <Radio size={16} className="box-header-icon" />
+              <span>3. Peer Connection</span>
             </div>
-            <span className={`badge ${totalSeconds < 15 ? 'badge-amber' : 'badge-primary'}`}>
-              {isExpired ? 'Expired' : totalSeconds >= 60 ? `${minutes}m ${seconds > 0 ? `${seconds}s ` : ''}Left` : `${totalSeconds}s Left`}
+            <span className={`badge ${p2pState === 'complete' || p2pState === 'connected' ? 'badge-emerald' : 'badge-primary'}`}>
+              {p2pState === 'complete'
+                ? 'Complete'
+                : p2pState === 'transferring'
+                ? 'Streaming'
+                : p2pState === 'connected'
+                ? 'Connected'
+                : 'Waiting'}
             </span>
           </div>
           <div className="dashboard-metric-hero">
-            <Clock size={20} className={totalSeconds < 15 ? 'text-warning' : 'text-primary'} />
-            <span className={`hero-val ${totalSeconds < 15 ? 'text-warning' : ''}`}>
-              {isExpired ? '00:00' : `${minutes > 0 ? `${minutes}m ` : ''}${seconds < 10 ? '0' : ''}${seconds}s`}
+            <Radio size={20} className={p2pState === 'complete' || p2pState === 'connected' ? 'text-success' : 'text-primary'} />
+            <span className="hero-val">
+              {p2pState === 'complete'
+                ? 'Delivered'
+                : p2pState === 'transferring'
+                ? 'Live Stream'
+                : p2pState === 'connected'
+                ? 'Peer Ready'
+                : 'No Time Limit'}
             </span>
           </div>
           <p className="dashboard-metric-subtext">
-            {isExpired
-              ? 'File expired & automatically erased from server.'
-              : 'Auto-destructs strictly when countdown reaches zero.'}
+            {p2pState === 'complete'
+              ? 'All bytes delivered directly to receiver.'
+              : 'Session stays open as long as this tab remains open.'}
           </p>
-          <div className="dashboard-progress-track">
-            <div
-              className="dashboard-progress-fill"
-              style={{
-                width: `${Math.max(0, Math.min(100, (totalSeconds / initialDuration) * 100))}%`,
-                backgroundColor: totalSeconds < 15 ? 'var(--warning-fg)' : 'var(--accent)'
-              }}
-            />
-          </div>
         </div>
 
         {/* BOX 4: TRANSFER STATUS & ZERO-KNOWLEDGE SECURITY */}

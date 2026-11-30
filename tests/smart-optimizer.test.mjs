@@ -124,21 +124,20 @@ async function runTests() {
   check('900 MB-1 GB: Buffer is High', t13.bufferLevel === 'High');
   check('900 MB-1 GB: Max Parallelism is 3', t13.maxParallelism === 3);
 
-  // Over 1 GB -> Reject
-  const tReject = SmartTransferOptimizer.getTier(1.2 * GB);
-  check('>1 GB: Mode is Reject', tReject.mode === 'Reject');
-  check('>1 GB: Max Parallelism is 0', tReject.maxParallelism === 0);
-  check('>1 GB: Valid is false', tReject.valid === false);
+  // Over 1 GB -> UltraStream (Unlimited P2P)
+  const tUltra = SmartTransferOptimizer.getTier(1.2 * GB);
+  check('>1 GB: Mode is UltraStream', tUltra.mode === 'UltraStream');
+  check('>1 GB: Max Parallelism is 3', tUltra.maxParallelism === 3);
+  check('>1 GB: Valid is true', tUltra.valid === true);
 
-  console.log('== 2. Individual File Validation & Immediate 1 GB Limit Enforcement ==');
+  console.log('== 2. Individual File Validation (Unlimited Size P2P) ==');
   const validFile = { name: 'document.pdf', size: 50 * MB, type: 'application/pdf' };
   const vValid = SmartTransferOptimizer.validateFile(validFile);
   check('50 MB file is valid', vValid.valid === true && vValid.error === null);
 
-  const oversizedFile = { name: 'huge_archive.zip', size: 1.25 * GB, type: 'application/zip' };
-  const vOver = SmartTransferOptimizer.validateFile(oversizedFile);
-  check('1.25 GB file is rejected', vOver.valid === false);
-  check('Rejection error includes friendly title & limit', vOver.error.includes('File Too Large') && vOver.error.includes('1 GB'));
+  const largeFile = { name: 'huge_archive.zip', size: 1.25 * GB, type: 'application/zip' };
+  const vLarge = SmartTransferOptimizer.validateFile(largeFile);
+  check('1.25 GB file is valid (unlimited P2P)', vLarge.valid === true && vLarge.error === null);
 
   const analysis = SmartTransferOptimizer.analyzeFile(validFile);
   check('analyzeFile returns complete metadata', analysis.fileName === 'document.pdf' && analysis.mode === 'Standard' && analysis.isSmartOptimized === true);

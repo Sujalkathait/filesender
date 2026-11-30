@@ -1,27 +1,43 @@
 /**
- * SecureShare WebRTC Module (Facade & Orchestration)
+ * SecureShare WebRTC Module (Zero-Server-Storage P2P Orchestration)
  * Assembles SignalingClient, PeerManager, SenderChannel, and ReceiverChannel.
+ * Streams 1..N files of unlimited size directly between peers with zero server storage.
  */
 
 import { SignalingClient } from './SignalingClient.js';
 import { PeerManager } from './PeerManager.js';
 import { SenderChannel } from './SenderChannel.js';
 import { ReceiverChannel } from './ReceiverChannel.js';
-import { generateKey } from '../crypto.js';
-import { compressData } from '../compression.js';
+import { deriveKey } from '../crypto.js';
 import { bytesToHex } from '../hexUtils.js';
+import { calculateTransferPlan } from '../chunkManager.js';
 
 export class WebRTCSession {
-  constructor({ serverUrl, roomCode, role = 'sender', onStatus, onProgress, onError, onComplete, onConnectionMode }) {
-    this.serverUrl = serverUrl || window.location.origin;
+  constructor({
+    serverUrl,
+    roomCode,
+    role = 'sender',
+    password = null,
+    onStatus,
+    onProgress,
+    onError,
+    onComplete,
+    onConnectionMode,
+    onManifest,
+    onFileComplete
+  }) {
+    this.serverUrl = serverUrl || (typeof window !== 'undefined' ? window.location.origin : '');
     this.roomCode = roomCode;
     this.role = role;
+    this.password = password;
 
     this.onStatus = onStatus || (() => {});
     this.onProgress = onProgress || (() => {});
     this.onError = onError || (() => {});
     this.onComplete = onComplete || (() => {});
     this.onConnectionMode = onConnectionMode || (() => {});
+    this.onManifest = onManifest || (() => {});
+    this.onFileComplete = onFileComplete || (() => {});
 
     this.signaling = new SignalingClient(this.serverUrl, this.roomCode, this.role);
     this.peerManager = null;
@@ -30,11 +46,14 @@ export class WebRTCSession {
     this.dataChannel = null;
 
     this.connectionMode = 'detecting';
-    this.file = null;
-    this.fileMeta = null;
+    this.files = [];
+    this.manifest = null;
     this.encryptionKey = null;
-    this.rawCompressedData = null;
     this.keyMeta = null;
+    this.currentFileIndex = 0;
+    this.receivedFiles = [];
+    this.totalBytesTransferred = 0;
+    this.isSending = false;
 
     this.setupSignalingHandlers();
   }
@@ -71,26 +90,8 @@ export class WebRTCSession {
       }
     });
 
-    this.signaling.on('transfer_meta', ({ meta }) => {
-      if (this.role === 'receiver') {
-        this.fileMeta = meta;
-        this.receiverChannel = new ReceiverChannel({
-          fileMeta: meta,
-          onProgress: (p) => this.onProgress({ ...p, connectionMode: this.connectionMode }),
-          onStatus: (s) => this.onStatus(s),
-          onComplete: (data) => this.onComplete({ ...data, mode: this.connectionMode }),
-          onError: (err) => this.onError(err)
-        });
-        this.onStatus(`Received file metadata: ${meta.originalName} (${meta.totalChunks} chunks)`);
-      }
-    });
-
-    this.signaling.on('request_resume', ({ last_chunk_index }) => {
-      if (this.role === 'sender' && this.senderChannel) {
-        this.senderChannel.sentChunkIndex = last_chunk_index + 1;
-        this.onStatus(`Resuming transfer from chunk ${this.senderChannel.sentChunkIndex}...`);
-        this.senderChannel.startSending();
-      }
+    this.signaling.on('peer_disconnected', () => {
+      this.onStatus('Remote peer disconnected.');
     });
   }
 
@@ -144,86 +145,306 @@ export class WebRTCSession {
     this.signaling.emit('webrtc_answer', { room: this.roomCode, answer });
   }
 
+  /**
+   * Prepare 1..N files for zero-storage P2P streaming without loading them into RAM.
+   */
+  async prepareFiles(files, password) {
+    const fileArray = Array.from(files || []);
+    this.files = fileArray;
+    const effectivePassword = password || this.password;
+    this.password = effectivePassword;
+
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    this.encryptionKey = await deriveKey(effectivePassword, salt);
+    this.keyMeta = {
+      iv,
+      salt,
+      ivHex: bytesToHex(iv),
+      saltHex: bytesToHex(salt),
+      password: effectivePassword
+    };
+
+    const transferId = `p2p_${Date.now().toString(36)}`;
+    let totalSize = 0;
+
+    const fileEntries = fileArray.map((file, index) => {
+      const size = file.size || 0;
+      totalSize += size;
+      const plan = calculateTransferPlan(size);
+      return {
+        index,
+        fileId: `${transferId}_f${index}`,
+        name: file.name,
+        originalName: file.name,
+        size,
+        mimeType: file.type || 'application/octet-stream',
+        totalChunks: plan.totalChunks,
+        totalBatches: plan.totalBatches,
+        chunkSize: plan.chunkSize,
+        mode: plan.mode
+      };
+    });
+
+    this.manifest = {
+      transferId,
+      fileCount: fileEntries.length,
+      totalSize,
+      iv: this.keyMeta.ivHex,
+      salt: this.keyMeta.saltHex,
+      files: fileEntries
+    };
+
+    return this.manifest;
+  }
+
   setupDataChannelEvents() {
     this.dataChannel.onopen = () => {
       this.onStatus('WebRTC DataChannel connected.');
-      if (this.role === 'sender') {
-        if (!this.fileMeta || !this.rawCompressedData) {
-          this.onStatus('Peer connected. REST download remains the reliable path.');
-          return;
-        }
-        this.sendTransferMeta();
-        this.senderChannel = new SenderChannel({
-          dataChannel: this.dataChannel,
-          rawCompressedData: this.rawCompressedData,
-          encryptionKey: this.encryptionKey,
-          keyMeta: this.keyMeta,
-          totalChunks: this.fileMeta.totalChunks,
-          onProgress: (p) => this.onProgress({ ...p, connectionMode: this.connectionMode }),
-          onStatus: (s) => this.onStatus(s),
-          onComplete: () => this.onComplete({ mode: this.connectionMode, meta: this.fileMeta })
-        });
-        this.senderChannel.startSending();
+      if (this.role === 'sender' && this.manifest) {
+        this.sendManifest();
       }
     };
 
     this.dataChannel.onmessage = async (event) => {
-      if (typeof event.data === 'string') {
-        const msg = JSON.parse(event.data);
-        if (msg.type === 'pause') {
-          this.senderChannel?.pause();
-          this.onStatus('Transfer paused by remote peer');
-        } else if (msg.type === 'resume') {
-          this.senderChannel?.resume();
-          this.onStatus('Transfer resumed');
+      try {
+        if (typeof event.data === 'string') {
+          const msg = JSON.parse(event.data);
+          await this.handleControlMessage(msg);
+        } else if (event.data instanceof ArrayBuffer || event.data instanceof Uint8Array) {
+          if (this.receiverChannel) {
+            const buffer = event.data instanceof Uint8Array ? event.data : new Uint8Array(event.data);
+            await this.receiverChannel.handleIncomingPacket(buffer);
+          }
         }
-      } else {
-        if (this.receiverChannel) {
-          await this.receiverChannel.handleIncomingChunk(new Uint8Array(event.data));
-        }
+      } catch (err) {
+        this.onError(`Transfer message error: ${err?.message || err}`);
       }
     };
 
     this.dataChannel.onclose = () => this.onStatus('DataChannel closed');
-    this.dataChannel.onerror = (err) => this.onError(`DataChannel error: ${err}`);
+    this.dataChannel.onerror = (err) => this.onError(`DataChannel error: ${err?.message || 'Connection error'}`);
   }
 
-  async prepareFile(file, password) {
-    this.file = file;
-    this.onStatus('Compressing file with Gzip before WebRTC chunking...');
+  sendManifest() {
+    if (this.dataChannel && this.dataChannel.readyState === 'open' && this.manifest) {
+      this.dataChannel.send(JSON.stringify({
+        type: 'MANIFEST',
+        manifest: this.manifest
+      }));
+      this.onStatus('Peer connected. Waiting for receiver to accept...');
+    }
+  }
 
-    const arrayBuffer = await file.arrayBuffer();
-    const rawBytes = new Uint8Array(arrayBuffer);
-    this.rawCompressedData = await compressData(rawBytes);
+  async handleControlMessage(msg) {
+    if (!msg || typeof msg !== 'object') return;
 
-    const { key, iv, salt, password: genPassword } = await generateKey();
-    const effectivePassword = password || genPassword;
-    this.encryptionKey = key;
-    this.keyMeta = { iv, salt, password: effectivePassword };
+    if (msg.type === 'MANIFEST' && this.role === 'receiver') {
+      this.manifest = msg.manifest;
+      this.onStatus(`Connected! Ready to receive ${this.manifest.fileCount} file(s).`);
+      this.onManifest(this.manifest);
+      return;
+    }
 
-    const chunkSize = 64 * 1024;
-    const totalChunks = Math.ceil(this.rawCompressedData.length / chunkSize);
+    if (msg.type === 'ACCEPT_TRANSFER' && this.role === 'sender') {
+      await this.streamAllFiles();
+      return;
+    }
 
-    this.fileMeta = {
-      originalName: file.name,
-      originalSize: file.size,
-      compressedSize: this.rawCompressedData.length,
-      totalChunks,
-      iv: bytesToHex(iv),
-      salt: bytesToHex(salt),
-      password: effectivePassword
+    if (msg.type === 'FILE_START' && this.role === 'receiver') {
+      await this.prepareReceiverForFile(msg.fileIndex, msg.useDirectDisk);
+      return;
+    }
+
+    if (msg.type === 'TRANSFER_COMPLETE' && this.role === 'receiver') {
+      this.onStatus(`Finished receiving ${msg.fileName || 'file'}.`);
+      return;
+    }
+
+    if (msg.type === 'ALL_COMPLETE' && this.role === 'receiver') {
+      this.onStatus('All files received and decrypted!');
+      this.onComplete({
+        mode: this.connectionMode,
+        files: this.receivedFiles,
+        manifest: this.manifest
+      });
+      return;
+    }
+
+    if (msg.type === 'pause') {
+      this.senderChannel?.pause();
+      this.onStatus('Transfer paused by remote peer');
+      return;
+    }
+
+    if (msg.type === 'resume') {
+      this.senderChannel?.resume();
+      this.onStatus('Transfer resumed');
+      return;
+    }
+
+    if (this.senderChannel) {
+      await this.senderChannel.handleControlMessage(msg);
+    }
+  }
+
+  /**
+   * Sender: Stream all files sequentially over the open DataChannel.
+   */
+  async streamAllFiles() {
+    if (this.isSending || !this.files.length) return;
+    this.isSending = true;
+    let completedBytes = 0;
+    const totalAllBytes = this.manifest?.totalSize || this.files.reduce((s, f) => s + (f.size || 0), 0);
+
+    try {
+      for (let i = 0; i < this.files.length; i++) {
+        this.currentFileIndex = i;
+        const file = this.files[i];
+        const meta = this.manifest.files[i];
+
+        this.dataChannel.send(JSON.stringify({
+          type: 'FILE_START',
+          fileIndex: i,
+          fileId: meta.fileId,
+          fileName: file.name
+        }));
+
+        // Small yield so receiver initializes StreamBatchReceiver before binary packets arrive
+        await new Promise((r) => setTimeout(r, 40));
+
+        await new Promise((resolve, reject) => {
+          this.senderChannel = new SenderChannel({
+            dataChannel: this.dataChannel,
+            file,
+            encryptionKey: this.encryptionKey,
+            keyMeta: this.keyMeta,
+            fileId: meta.fileId,
+            transferId: this.manifest.transferId,
+            chunkSize: meta.chunkSize,
+            attachListeners: false,
+            onProgress: (p) => {
+              const overallTransferred = completedBytes + (p.transferredBytes || 0);
+              const overallPercent = totalAllBytes > 0
+                ? Math.min(99, Math.round((overallTransferred / totalAllBytes) * 100))
+                : p.percent;
+              this.onProgress({
+                ...p,
+                percent: overallPercent,
+                transferredBytes: overallTransferred,
+                totalBytes: totalAllBytes,
+                currentFileIndex: i,
+                fileCount: this.files.length,
+                currentFileName: file.name,
+                connectionMode: this.connectionMode
+              });
+            },
+            onStatus: (s) => this.onStatus(s),
+            onComplete: () => {
+              completedBytes += file.size || 0;
+              this.onFileComplete({ fileIndex: i, fileName: file.name });
+              resolve();
+            },
+            onError: (err) => reject(new Error(err))
+          });
+
+          this.senderChannel.startSending().catch(reject);
+        });
+      }
+
+      if (this.dataChannel && this.dataChannel.readyState === 'open') {
+        this.dataChannel.send(JSON.stringify({ type: 'ALL_COMPLETE' }));
+      }
+
+      this.onProgress({
+        stage: 'complete',
+        percent: 100,
+        transferredBytes: totalAllBytes,
+        totalBytes: totalAllBytes,
+        fileCount: this.files.length,
+        currentFileName: this.files[this.files.length - 1]?.name || 'transfer',
+        connectionMode: this.connectionMode
+      });
+      this.onComplete({ mode: this.connectionMode, manifest: this.manifest });
+    } catch (err) {
+      this.onError(err?.message || 'P2P transfer failed');
+    } finally {
+      this.isSending = false;
+    }
+  }
+
+  /**
+   * Receiver: User clicks "Receive & Save" (user gesture enables showSaveFilePicker for unlimited sizes).
+   */
+  async acceptTransfer({ useDirectDisk = true } = {}) {
+    if (!this.manifest || !this.dataChannel || this.dataChannel.readyState !== 'open') {
+      throw new Error('Peer connection is not ready yet.');
+    }
+    this.useDirectDisk = useDirectDisk;
+    this.receivedFiles = [];
+    this.totalBytesTransferred = 0;
+
+    // Pre-initialize first file's direct disk stream while user gesture is active!
+    await this.prepareReceiverForFile(0, useDirectDisk);
+
+    this.dataChannel.send(JSON.stringify({ type: 'ACCEPT_TRANSFER' }));
+  }
+
+  async prepareReceiverForFile(fileIndex, useDirectDisk = this.useDirectDisk) {
+    if (!this.manifest?.files?.[fileIndex]) return;
+    if (this.receiverChannel && this.currentFileIndex === fileIndex) return;
+
+    this.currentFileIndex = fileIndex;
+    const entry = this.manifest.files[fileIndex];
+    const totalAllBytes = this.manifest.totalSize || entry.size;
+    const priorBytes = this.manifest.files
+      .slice(0, fileIndex)
+      .reduce((s, f) => s + (f.size || 0), 0);
+
+    const fileMeta = {
+      ...entry,
+      iv: this.manifest.iv,
+      salt: this.manifest.salt,
+      password: this.password,
+      useDirectDisk: fileIndex === 0 ? useDirectDisk : false
     };
 
-    return this.fileMeta;
-  }
+    this.receiverChannel = new ReceiverChannel({
+      dataChannel: this.dataChannel,
+      fileMeta,
+      attachListeners: false,
+      onProgress: (p) => {
+        const overallTransferred = priorBytes + (p.transferredBytes || 0);
+        const overallPercent = totalAllBytes > 0
+          ? Math.min(99, Math.round((overallTransferred / totalAllBytes) * 100))
+          : p.percent;
+        this.onProgress({
+          ...p,
+          percent: overallPercent,
+          transferredBytes: overallTransferred,
+          totalBytes: totalAllBytes,
+          currentFileIndex: fileIndex,
+          fileCount: this.manifest.fileCount,
+          currentFileName: entry.name,
+          connectionMode: this.connectionMode
+        });
+      },
+      onStatus: (s) => this.onStatus(s),
+      onComplete: (data) => {
+        const fileRecord = {
+          name: entry.name,
+          size: entry.size,
+          type: entry.mimeType,
+          blob: data?.blob || null,
+          directSaved: Boolean(data?.directSaved)
+        };
+        this.receivedFiles.push(fileRecord);
+        this.onFileComplete(fileRecord);
+      },
+      onError: (err) => this.onError(err)
+    });
 
-  sendTransferMeta() {
-    if (this.fileMeta) {
-      this.signaling.emit('transfer_meta', { room: this.roomCode, meta: this.fileMeta });
-      if (this.dataChannel && this.dataChannel.readyState === 'open') {
-        this.dataChannel.send(JSON.stringify({ type: 'meta', meta: this.fileMeta }));
-      }
-    }
+    await this.receiverChannel.initializeReceiver(this.password);
   }
 
   pause() {
@@ -235,21 +456,16 @@ export class WebRTCSession {
   }
 
   resume() {
-    if (this.role === 'receiver') {
-      this.signaling.emit('request_resume', {
-        room: this.roomCode,
-        last_chunk_index: (this.receiverChannel?.receivedChunks.size || 0) - 1
-      });
-    } else if (this.role === 'sender') {
-      if (this.dataChannel && this.dataChannel.readyState === 'open') {
-        this.dataChannel.send(JSON.stringify({ type: 'resume' }));
-      }
-      this.senderChannel?.resume();
+    if (this.dataChannel && this.dataChannel.readyState === 'open') {
+      this.dataChannel.send(JSON.stringify({ type: 'resume' }));
     }
+    this.senderChannel?.resume();
     this.onStatus('Resuming transfer...');
   }
 
   destroy() {
+    try { this.senderChannel?.cancel(); } catch (_) {}
+    try { this.receiverChannel?.cancel(); } catch (_) {}
     if (this.dataChannel) {
       try { this.dataChannel.close(); } catch (_) {}
     }

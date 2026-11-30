@@ -123,9 +123,24 @@ _bootstrap = create_app()
 app = _bootstrap[0]
 socketio = _bootstrap[1]
 
-if __name__ == "__main__":
-    logger.info("Starting FileShare Flask + SocketIO Server on %s:%s", HOST, DEFAULT_PORT)
+
+def main():
+    """CLI entry point for the packaged `fileshare` command."""
+    import argparse
+    parser = argparse.ArgumentParser(description="FileShare — Zero-Server-Storage P2P File Transfer")
+    parser.add_argument("--host", default=HOST, help=f"Bind host (default: {HOST})")
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"Bind port (default: {DEFAULT_PORT})")
+    parser.add_argument("--debug", action="store_true", default=not IS_PRODUCTION, help="Enable debug mode")
+    args = parser.parse_args()
+
+    print(f"\n  FileShare P2P (Zero Server Storage • Unlimited Size)")
+    print(f"  Listening on http://{args.host}:{args.port}\n")
+    logger.info("Starting FileShare Flask + SocketIO Server on %s:%s", args.host, args.port)
     if socketio:
-        socketio.run(app, host=HOST, port=DEFAULT_PORT, debug=not IS_PRODUCTION)
+        socketio.run(app, host=args.host, port=args.port, debug=args.debug)
     else:
-        app.run(host=HOST, port=DEFAULT_PORT, debug=not IS_PRODUCTION)
+        app.run(host=args.host, port=args.port, debug=args.debug)
+
+
+if __name__ == "__main__":
+    main()

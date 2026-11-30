@@ -11,7 +11,7 @@ import { deriveKey } from '../crypto.js';
 import { hexToBytes } from '../hexUtils.js';
 
 export class ReceiverChannel {
-  constructor({ dataChannel, fileMeta, onProgress, onStatus, onComplete, onError }) {
+  constructor({ dataChannel, fileMeta, onProgress, onStatus, onComplete, onError, attachListeners = true }) {
     this.dataChannel = dataChannel;
     this.fileMeta = fileMeta;
     this.onProgress = onProgress;
@@ -28,7 +28,9 @@ export class ReceiverChannel {
     this.lastSpeedCheckBytes = 0;
     this.currentSpeed = 0;
 
-    this.setupDataChannelListeners();
+    if (attachListeners) {
+      this.setupDataChannelListeners();
+    }
   }
 
   setupDataChannelListeners() {
@@ -84,8 +86,14 @@ export class ReceiverChannel {
       onError: this.onError
     });
 
-    // Attempt direct disk stream initialization
-    await this.streamReceiver.initDirectDiskStream(this.fileMeta.name || this.fileMeta.original_name);
+    // Attempt direct disk stream initialization (only works under user gesture)
+    if (this.fileMeta?.useDirectDisk !== false) {
+      try {
+        await this.streamReceiver.initDirectDiskStream(this.fileMeta.name || this.fileMeta.originalName || this.fileMeta.original_name);
+      } catch (_) {
+        // Fallback to Blob assembly if user gesture wasn't active or picker cancelled
+      }
+    }
   }
 
   async handleIncomingPacket(packet) {

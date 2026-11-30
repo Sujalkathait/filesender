@@ -25,7 +25,8 @@ export class SenderChannel {
     onProgress,
     onStatus,
     onComplete,
-    onError
+    onError,
+    attachListeners = true
   }) {
     this.dataChannel = dataChannel;
     this.file = file;
@@ -62,7 +63,22 @@ export class SenderChannel {
     this.lastSpeedCheckBytes = 0;
     this.currentSpeed = 0;
 
-    this.setupDataChannelListeners();
+    if (attachListeners) {
+      this.setupDataChannelListeners();
+    }
+  }
+
+  async handleControlMessage(msg) {
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.type === 'RETRY_CHUNK' && typeof msg.chunkIndex === 'number') {
+      await this.handleChunkRetryRequest(msg.chunkIndex);
+    } else if (msg.type === 'RETRY_BATCH' && typeof msg.batchIndex === 'number') {
+      await this.retransmitBatch(msg.batchIndex);
+    } else if (msg.type === 'REQUEST_RESUME') {
+      await this.handleResumeRequest(msg.missingChunks || msg.missingBatches);
+    } else if (msg.type === 'CANCEL') {
+      this.cancel();
+    }
   }
 
   setupDataChannelListeners() {
@@ -71,16 +87,7 @@ export class SenderChannel {
     this.dataChannel.onmessage = async (event) => {
       try {
         if (typeof event.data === 'string') {
-          const msg = JSON.parse(event.data);
-          if (msg.type === 'RETRY_CHUNK' && typeof msg.chunkIndex === 'number') {
-            this.handleChunkRetryRequest(msg.chunkIndex);
-          } else if (msg.type === 'RETRY_BATCH' && typeof msg.batchIndex === 'number') {
-            await this.retransmitBatch(msg.batchIndex);
-          } else if (msg.type === 'REQUEST_RESUME') {
-            await this.handleResumeRequest(msg.missingChunks || msg.missingBatches);
-          } else if (msg.type === 'CANCEL') {
-            this.cancel();
-          }
+          await this.handleControlMessage(JSON.parse(event.data));
         }
       } catch (_) {}
     };

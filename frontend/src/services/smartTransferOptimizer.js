@@ -2,7 +2,7 @@
  * Smart Transfer Optimization Engine for FileShare
  *
  * Automatically analyzes selected file(s), detects metadata and exact size,
- * enforces the 1 GB maximum individual file size limit, and dynamically assigns:
+ * supports unlimited file sizes via P2P streaming, and dynamically assigns:
  * - Transfer Mode
  * - Chunk Size
  * - Buffer Level / Threshold
@@ -10,7 +10,7 @@
  * - Multi-file Queue Strategy
  */
 
-export const MAX_FILE_SIZE_BYTES = 1 * 1024 * 1024 * 1024; // 1 GB (1,073,741,824 bytes)
+export const MAX_FILE_SIZE_BYTES = Infinity; // Unlimited for zero-storage P2P streaming
 
 export const KB = 1024;
 export const MB = 1024 * 1024;
@@ -162,6 +162,17 @@ export const OPTIMIZATION_TIERS = [
     bufferThreshold: 2 * MB,
     maxParallelism: 3,
     description: 'Maximum throughput configuration for files approaching 1 GB.'
+  },
+  {
+    minSize: 1 * GB,
+    maxSize: Infinity,
+    mode: 'UltraStream',
+    chunkSize: 4 * MB,
+    chunkSizeLabel: '4 MB',
+    bufferLevel: 'High',
+    bufferThreshold: 2 * MB,
+    maxParallelism: 3,
+    description: 'Unlimited-size P2P streaming with 4 MB chunks and backpressure flow control.'
   }
 ];
 
@@ -179,7 +190,7 @@ export class SmartTransferOptimizer {
   }
 
   /**
-   * Validate single file against 1 GB maximum limit
+   * Validate single file (unlimited size supported via P2P streaming)
    */
   static validateFile(file) {
     if (!file) {
@@ -201,17 +212,6 @@ export class SmartTransferOptimizer {
       };
     }
 
-    if (size > MAX_FILE_SIZE_BYTES) {
-      return {
-        valid: false,
-        error: `File Too Large\n\nMaximum file size: 1 GB\nSelected file (${this.formatSize(size)}) exceeds maximum allowed limit of 1 GB.\n\nPlease select a smaller file.`,
-        title: 'File Too Large',
-        maxLimit: '1 GB',
-        actualSize: this.formatSize(size),
-        code: 'FILE_TOO_LARGE'
-      };
-    }
-
     return {
       valid: true,
       error: null,
@@ -225,19 +225,6 @@ export class SmartTransferOptimizer {
   static getTier(fileSize) {
     const size = Math.max(0, fileSize || 0);
 
-    if (size > MAX_FILE_SIZE_BYTES) {
-      return {
-        mode: 'Reject',
-        chunkSize: null,
-        chunkSizeLabel: '—',
-        bufferLevel: '—',
-        bufferThreshold: 0,
-        maxParallelism: 0,
-        description: 'Selected file exceeds the 1 GB maximum limit.',
-        valid: false
-      };
-    }
-
     for (const tier of OPTIMIZATION_TIERS) {
       // 0 MB to 1 MB includes 0 and up to 1 MB inclusive
       if (tier.minSize === 0 && size <= tier.maxSize) {
@@ -248,7 +235,7 @@ export class SmartTransferOptimizer {
       }
     }
 
-    // Default to last valid tier if within 1 GB
+    // Default to last valid tier (UltraStream for unlimited sizes)
     const last = OPTIMIZATION_TIERS[OPTIMIZATION_TIERS.length - 1];
     return { ...last, valid: true };
   }

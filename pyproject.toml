@@ -1,7 +1,28 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
 [project]
-name = "filesender"
-version = "2.2.0"
+name = "fileshare-p2p"
+version = "3.0.0"
+description = "Zero-server-storage, unlimited-size end-to-end encrypted P2P file transfer"
+readme = "README.md"
 requires-python = ">=3.12"
+dependencies = [
+    "Flask>=3.0.2",
+    "Flask-Cors>=4.0.0",
+    "Flask-SocketIO>=5.3.6",
+    "Werkzeug>=3.0.1",
+]
+
+[project.scripts]
+fileshare = "api.index:main"
+
+[tool.setuptools.packages.find]
+include = ["api*"]
+
+[tool.setuptools.package-data]
+"*" = ["../frontend/dist/**/*"]
 
 [tool.vercel]
 entrypoint = "api.index:app"

@@ -7,23 +7,23 @@ import {
 const FEATURES = [
   {
     icon: ShieldCheck,
-    title: 'End-to-End Encryption',
-    desc: 'Files are encrypted in your browser using AES-256-GCM. Secret decryption keys never touch our servers.'
+    title: 'Zero Storage Architecture',
+    desc: 'Nothing is ever uploaded or stored on any server. Your files stream directly from your browser to the recipient.'
   },
   {
     icon: Zap,
-    title: 'Fast & High Capacity',
-    desc: 'Transfer up to 20 files and up to 1 GB total per session with an instant 6-digit code or QR code.'
+    title: 'No Size or File Limits',
+    desc: 'Send files of any size and any count with flat ~4 MB browser memory usage and direct-to-disk saving.'
   },
   {
     icon: Flame,
-    title: 'Burn After Read',
-    desc: 'Files permanently self-destruct from server storage immediately after download or upon timer expiration.'
+    title: 'No Time Limit',
+    desc: 'No forced countdown timers. Your encrypted P2P room stays open as long as your sender tab remains open.'
   },
   {
     icon: Radio,
-    title: 'Direct P2P Streaming',
-    desc: 'Stream directly device-to-device via WebRTC data channels with zero intermediate cloud storage.'
+    title: 'Direct WebRTC + AES-256',
+    desc: 'End-to-end encrypted with AES-256-GCM and a 6-digit PIN over direct WebRTC DataChannels.'
   }
 ];
 
@@ -31,39 +31,39 @@ const HOW_IT_WORKS_STEPS = [
   {
     step: '1',
     icon: FileUp,
-    title: 'Select Files',
-    desc: 'Choose up to 20 files. Your browser automatically encrypts them locally with AES-256-GCM.'
+    title: 'Select Any Files',
+    desc: 'Pick any number of files of any size. FileNexa prepares direct P2P streaming with zero server upload.'
   },
   {
     step: '2',
     icon: QrCode,
-    title: 'Share Code or QR',
-    desc: 'Receive an instant 6-digit transfer code and dynamic QR code to share securely with your recipient.'
+    title: 'Share 6-Digit Code or QR',
+    desc: 'Share the 6-digit PIN or scan the dynamic QR code to pair directly with your recipient.'
   },
   {
     step: '3',
     icon: DownloadCloud,
-    title: 'Receive & Decrypt',
-    desc: 'The recipient enters the code to decrypt and download files directly in their browser.'
+    title: 'Stream & Save Directly',
+    desc: 'The recipient enters the code to decrypt and stream files directly to their disk in real time.'
   }
 ];
 
 const MINIMAL_FAQS = [
   {
-    q: 'Is my file transfer really private?',
-    a: 'Yes. Encryption and decryption occur entirely inside your browser using AES-256-GCM. The secret decryption key is stored only in your local session and is never sent to our servers.'
+    q: 'Does FileNexa store my files on any server?',
+    a: 'No. FileNexa uses Zero Storage — files are never uploaded to or stored on any server. Data streams directly peer-to-peer between browsers using WebRTC and AES-256-GCM encryption.'
   },
   {
-    q: 'How does Burn After Read work?',
-    a: 'Once your recipient successfully downloads the file, it is automatically and permanently erased from the server. Previews do not trigger deletion, so files can be checked safely first.'
+    q: 'Are there any file size or time limits?',
+    a: 'No. FileNexa supports unlimited file sizes, unlimited file counts, and no time limits. Your transfer stays active as long as the sender tab is open.'
   },
   {
-    q: 'What are the file size and transfer limits?',
-    a: 'You can share up to 20 files and up to 1 GB total per transfer session, with customizable expiration countdowns between 15 seconds and 3 minutes.'
+    q: 'How does Zero Storage stay fast for huge files?',
+    a: 'FileNexa streams files in small chunks via File.slice() and writes directly to the receiver’s disk using the File System Access API, keeping memory usage minimal.'
   },
   {
     q: 'Do I or the recipient need an account?',
-    a: 'No. FileShare requires zero registration, zero accounts, and zero app installations. Transfers work entirely in any standard modern web browser.'
+    a: 'No. FileNexa requires zero registration, zero accounts, and zero app installations. Transfers work directly in any modern web browser.'
   }
 ];
 
