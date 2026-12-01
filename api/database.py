@@ -158,10 +158,12 @@ class DatabaseManager:
 
         # Indexes for the queries that run most often (expiry sweeps, lookups, reservations, client quota)
         conn.execute("CREATE INDEX IF NOT EXISTS idx_files_expires ON files(expires_at)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_files_created_at ON files(created_at)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_files_transfer ON files(transfer_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_files_client_id ON files(client_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_files_status_reserved ON files(status, reserved_at)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_transfers_expires ON transfers(expires_at)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_transfers_created_at ON transfers(created_at)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_transfers_client_id ON transfers(client_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_chunks_transfer ON chunks(transfer_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_chunks_file ON chunks(file_id)")

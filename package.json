@@ -1,6 +1,7 @@
 {
   "name": "fileshare-p2p",
   "version": "3.0.0",
+  "type": "module",
   "private": false,
   "description": "Zero-server-storage, unlimited-size end-to-end encrypted P2P file transfer",
   "bin": {
@@ -15,10 +16,11 @@
     "README.md"
   ],
   "scripts": {
-    "build": "cd frontend && npm install && npm run build",
+    "build": "cd frontend && npm install && npm run build && cd .. && node bin/sync-dist.mjs",
+    "sync:dist": "node bin/sync-dist.mjs",
     "dev": "cd frontend && npm run dev",
     "start": "node bin/cli.js",
-    "test": "pytest -q && node tests/crypto-roundtrip.mjs && node tests/preview-and-states.test.mjs && node tests/smart-optimizer.test.mjs"
+    "test": "pytest -q && node tests/crypto-roundtrip.mjs && node tests/preview-and-states.test.mjs && node tests/smart-optimizer.test.mjs && node tests/webrtc-framing.test.mjs"
   },
   "keywords": [
     "p2p",

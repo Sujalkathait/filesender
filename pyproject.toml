@@ -3,7 +3,7 @@ requires = ["setuptools>=68.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "fileshare-p2p"
+name = "filenexa-p2p"
 version = "3.0.0"
 description = "Zero-server-storage, unlimited-size end-to-end encrypted P2P file transfer"
 readme = "README.md"
@@ -12,17 +12,21 @@ dependencies = [
     "Flask>=3.0.2",
     "Flask-Cors>=4.0.0",
     "Flask-SocketIO>=5.3.6",
+    "python-socketio>=5.11.1",
+    "simple-websocket>=1.0.0",
+    "python-dotenv>=1.0.1",
     "Werkzeug>=3.0.1",
 ]
 
 [project.scripts]
 fileshare = "api.index:main"
+filenexa = "api.index:main"
 
 [tool.setuptools.packages.find]
 include = ["api*"]
 
 [tool.setuptools.package-data]
-"*" = ["../frontend/dist/**/*"]
+api = ["_frontend_dist/**/*", "_frontend_dist/*"]
 
 [tool.vercel]
 entrypoint = "api.index:app"

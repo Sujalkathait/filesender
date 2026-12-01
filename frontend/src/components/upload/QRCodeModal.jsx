@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { X, Copy, CheckCircle2, QrCode, Download, Share2 } from 'lucide-react';
+import { X, Copy, CheckCircle2, QrCode, Share2 } from 'lucide-react';
 import { copyToClipboard } from '../../utils/clipboard';
 
 /**
@@ -10,6 +10,15 @@ import { copyToClipboard } from '../../utils/clipboard';
 export function QRCodeModal({ isOpen, onClose, transferCode, shareUrl, fileName }) {
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const onKey = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 

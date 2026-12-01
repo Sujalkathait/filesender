@@ -40,15 +40,29 @@ export async function computeAccessProof(password) {
 }
 
 /**
- * Derive a deterministic file_id from the random 6-digit PIN.
- * This ensures the transfer ID is intrinsically linked to the PIN without
- * exposing the PIN to the server.
+ * Derive a deterministic room/file ID from the 6-digit PIN using PBKDF2 stretching
+ * (100,000 iterations) so offline rainbow-table enumeration is costly while
+ * keeping both peers deterministic without sending the PIN to the server.
  */
 export async function deriveFileId(shortCode) {
-  const data = new TextEncoder().encode(`file_id_salt:${shortCode || ''}`);
-  const digest = await crypto.subtle.digest('SHA-256', data);
-  // Take first 32 chars of hex to match UUID length loosely
-  return bytesToHex(new Uint8Array(digest)).substring(0, 32);
+  const material = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(String(shortCode || '')),
+    'PBKDF2',
+    false,
+    ['deriveBits']
+  );
+  const bits = await crypto.subtle.deriveBits(
+    {
+      name: 'PBKDF2',
+      salt: new TextEncoder().encode('filenexa-room-v2'),
+      iterations: 100000,
+      hash: 'SHA-256'
+    },
+    material,
+    128
+  );
+  return bytesToHex(new Uint8Array(bits)).substring(0, 32);
 }
 
 const ALGORITHM = 'AES-GCM';

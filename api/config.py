@@ -55,6 +55,14 @@ else:
             "Set SECRET_KEY in Vercel Environment Variables for stable sessions."
         )
 
+CRON_SECRET = os.environ.get("CRON_SECRET", "").strip()
+METRICS_TOKEN = os.environ.get("METRICS_TOKEN", "").strip()
+CSP_CONNECT_ORIGINS = [
+    origin.strip()
+    for origin in os.environ.get("CSP_CONNECT_ORIGINS", "").split(",")
+    if origin.strip()
+]
+
 # ─── CORS and Proxy Settings ────────────────────────────────────────────────
 _raw_origins = os.environ.get("FRONTEND_ORIGIN", "*").strip()
 if _raw_origins == "*":
@@ -92,6 +100,8 @@ MAX_PREVIEWS_PER_FILE = _get_int_env("MAX_PREVIEWS_PER_FILE", 2)  # Max 2 Views 
 DEFAULT_MAX_DOWNLOADS = _get_int_env("DEFAULT_MAX_DOWNLOADS", 10)  # Max 10 Saves to disk
 MAX_EXPIRY_HOURS = 24.0  # 24 hours maximum cap
 DEFAULT_EXPIRY_SECONDS = 1200  # 1200 seconds (20 min) default auto-wipe
+DEFAULT_P2P_ROOM_TTL_SECONDS = _get_int_env("DEFAULT_P2P_ROOM_TTL_SECONDS", 0)
+MAX_P2P_ROOM_TTL_SECONDS = _get_int_env("MAX_P2P_ROOM_TTL_SECONDS", 86400)
 
 # ─── Background Cleanup & Storage Management ────────────────────────────────
 CLEANUP_INTERVAL_SECONDS = _get_int_env("CLEANUP_INTERVAL_SECONDS", 15)  # 15s fast sweep
@@ -106,6 +116,7 @@ RATE_LIMITS = {
     "preview": (_get_int_env("RATE_LIMIT_PREVIEW_MAX", 40), _get_int_env("RATE_LIMIT_PREVIEW_WINDOW", 60)),
     "delete": (_get_int_env("RATE_LIMIT_DELETE_MAX", 30), _get_int_env("RATE_LIMIT_DELETE_WINDOW", 60)),
     "storage": (_get_int_env("RATE_LIMIT_STORAGE_MAX", 60), _get_int_env("RATE_LIMIT_STORAGE_WINDOW", 60)),
+    "signaling_join": (_get_int_env("RATE_LIMIT_SIGNALING_MAX", 20), _get_int_env("RATE_LIMIT_SIGNALING_WINDOW", 60)),
 }
 
 # ─── Server Host and Port ───────────────────────────────────────────────────
@@ -152,18 +163,7 @@ if _env_stun:
 else:
     STUN_SERVERS = _DEFAULT_STUN_SERVERS
 
-_DEFAULT_TURN_SERVERS = [
-    {
-        "urls": "turn:openrelay.metered.ca:80",
-        "username": "openrelayproject",
-        "credential": "openrelayproject",
-    },
-    {
-        "urls": "turn:openrelay.metered.ca:443",
-        "username": "openrelayproject",
-        "credential": "openrelayproject",
-    },
-]
+_DEFAULT_TURN_SERVERS = []
 
 _env_turn = os.environ.get("TURN_SERVERS")
 if _env_turn:

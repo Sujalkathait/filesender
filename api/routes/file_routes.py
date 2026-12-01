@@ -7,12 +7,18 @@ All routes delegate to the service layer and raise ApiError subclasses;
 the global error handler in api/index.py converts them to JSON responses.
 """
 
+import hmac
+import re
 import urllib.parse
 
 # pyrefly: ignore [missing-import]
-from flask import Blueprint, request, jsonify, Response
+from flask import Blueprint, request, jsonify, Response, send_from_directory
 
-from api.config import STUN_SERVERS, TURN_SERVERS, DEFAULT_PORT, TRUST_PROXY, is_vercel
+from api.config import (
+    CRON_SECRET, DEFAULT_PORT, METRICS_TOKEN, SECRET_KEY,
+    STUN_SERVERS, TRUST_PROXY, TURN_SERVERS, is_vercel
+)
+from api.error_handlers import find_frontend_dist
 from api.utils import get_utc_now_iso, get_local_ips
 from api.errors import ApiError, PayloadTooLargeError, ConflictError, ForbiddenError
 from api.validation import validate_upload_form, validate_file_id, validate_access_proof
@@ -20,6 +26,7 @@ from api.rate_limit import RateLimiter
 from api.services.transfer_service import TransferService
 
 file_bp = Blueprint("files", __name__)
+_VALID_CLIENT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,128}$")
 
 # These will be injected by create_app()
 _transfer_service: TransferService = None
@@ -69,20 +76,23 @@ def root():
             return upload_file()
         return jsonify({"detail": "Root endpoint does not accept POST without file payload"}), 400
 
+    if request.path == "/":
+        dist_dir = find_frontend_dist()
+        if dist_dir:
+            return send_from_directory(dist_dir, "index.html")
+
     return jsonify({
-        "service": "FileShare",
-        "version": "2.2.0",
+        "service": "FileNexa",
+        "version": "3.0.0",
+        "signaling_supported": not is_vercel,
         "features": [
             "webrtc-datachannel",
             "flask-websocket-signaling",
             "stun-turn-nat-traversal",
             "multi-file-transfers",
-            "1gb-large-file-chunking",
-            "chunked-upload-streaming",
-            "token-refresh-limits",
-            "e2e-encryption",
-            "burn-on-read",
-            "steganography-vault"
+            "direct-disk-streaming",
+            "optional-room-ttl",
+            "e2e-encryption"
         ],
         "status": "operational"
     })
@@ -109,10 +119,11 @@ def network_info():
         "local_ips": get_local_ips() if not is_vercel else [],
         "port": DEFAULT_PORT,
         "is_lan_accessible": not is_vercel,
+        "signaling_enabled": not is_vercel,
         "stun_servers": STUN_SERVERS,
         "timestamp": get_utc_now_iso()
     }
-    if not is_vercel:
+    if not is_vercel and TURN_SERVERS:
         payload["turn_servers"] = TURN_SERVERS
     return jsonify(payload)
 
@@ -310,16 +321,25 @@ def get_user_storage():
     return jsonify(_transfer_service.get_user_storage(client_id))
 
 
+def _has_bearer_token(expected: str) -> bool:
+    auth_header = request.headers.get("Authorization", "")
+    if not expected or not auth_header.startswith("Bearer "):
+        return False
+    return hmac.compare_digest(auth_header[7:].strip(), expected)
+
+
 @file_bp.route("/api/v1/user/storage", methods=["DELETE", "OPTIONS"], strict_slashes=False)
 @file_bp.route("/api/v1/user/clear-storage", methods=["POST", "DELETE", "OPTIONS"], strict_slashes=False)
 def clear_user_storage():
-    """Wipe all active files for this client ID and reset personal quota to 0 MB."""
+    """Wipe all active files for an explicit validated client ID and reset personal quota to 0 MB."""
     if request.method == "OPTIONS":
         return ("", 204)
 
     _rate_limiter.check("delete", _client_ip())
-    client_id = _client_id()
-    result = _transfer_service.clear_user_storage(client_id)
+    raw_id = (request.headers.get("X-Client-ID") or request.headers.get("X-User-ID") or "").strip()
+    if not _VALID_CLIENT_ID_RE.match(raw_id):
+        raise ForbiddenError("Valid X-Client-ID header required to clear personal storage")
+    result = _transfer_service.clear_user_storage(raw_id)
     return jsonify(result)
 
 
@@ -345,29 +365,26 @@ def get_stats():
 
 @file_bp.route("/api/v1/system/db-metrics", methods=["GET", "OPTIONS"], strict_slashes=False)
 def get_db_metrics():
-    """Database scalability, indexing, sizing, and concurrency performance telemetry."""
+    """Database scalability, indexing, sizing, and concurrency performance telemetry (authorized)."""
     if request.method == "OPTIONS":
         return ("", 204)
+    if not (_has_bearer_token(SECRET_KEY) or _has_bearer_token(METRICS_TOKEN)):
+        raise ForbiddenError("Authorization required for system database metrics")
     return jsonify(_transfer_service.get_db_metrics())
-
 
 
 @file_bp.route("/api/v1/system/cleanup", methods=["GET", "POST", "OPTIONS"], strict_slashes=False)
 @file_bp.route("/api/cleanup", methods=["GET", "POST", "OPTIONS"], strict_slashes=False)
 def trigger_cleanup():
-    """Trigger background cleanup. Protected by Vercel cron header or SECRET_KEY."""
+    """Trigger background cleanup. Protected by SECRET_KEY or configured CRON_SECRET Bearer token."""
     if request.method == "OPTIONS":
         return ("", 204)
-        
-    auth_header = request.headers.get("Authorization", "")
-    cron_header = request.headers.get("x-vercel-cron", "")
-    
-    from api.config import SECRET_KEY
-    if cron_header != "1" and auth_header != f"Bearer {SECRET_KEY}":
+
+    if not (_has_bearer_token(SECRET_KEY) or _has_bearer_token(CRON_SECRET)):
         raise ForbiddenError("Unauthorized cron trigger")
-        
+
     from api.services.cleanup_service import CleanupService
     cleanup = CleanupService(_transfer_service.db, _transfer_service.storage)
     cleanup.run()
-    
+
     return jsonify({"message": "Cleanup executed successfully"})

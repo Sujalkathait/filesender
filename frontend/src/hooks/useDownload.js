@@ -6,7 +6,7 @@
 
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { extractKeyFromUrl, parseTransferCode, deriveFileId } from '../crypto';
-import { zip } from 'fflate';
+import { Zip, ZipPassThrough } from 'fflate';
 import { TransferState } from '../stateMachine';
 
 export function useDownload(stateMachine, p2pSession = null) {
@@ -27,12 +27,23 @@ export function useDownload(stateMachine, p2pSession = null) {
 
   const searchInFlightRef = useRef(false);
   const activeRoomRef = useRef(null);
+  const waitTimerRef = useRef(null);
+
+  const clearWaitTimer = useCallback(() => {
+    if (waitTimerRef.current) {
+      clearTimeout(waitTimerRef.current);
+      waitTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => () => clearWaitTimer(), [clearWaitTimer]);
 
   // Sync incoming P2P manifest -> fileInfo card
   useEffect(() => {
     const m = p2pSession?.manifest;
     if (!m) return;
 
+    clearWaitTimer();
     const first = m.files?.[0];
     setFileInfo({
       id: activeRoomRef.current || m.transferId,
@@ -40,6 +51,8 @@ export function useDownload(stateMachine, p2pSession = null) {
       original_size: m.totalSize,
       file_count: m.fileCount,
       files: m.files,
+      expiresAt: m.expiresAt || null,
+      expires_at: m.expiresAt || null,
       is_p2p: true,
       zero_server_storage: true,
       burn_on_read: true
@@ -48,7 +61,7 @@ export function useDownload(stateMachine, p2pSession = null) {
     setNeedsKey(false);
     setIsExpired(false);
     stateMachine?.transitionTo(TransferState.DOWNLOAD);
-  }, [p2pSession?.manifest, stateMachine]);
+  }, [p2pSession?.manifest, stateMachine, clearWaitTimer]);
 
   // Sync P2P progress & completion
   useEffect(() => {
@@ -59,17 +72,27 @@ export function useDownload(stateMachine, p2pSession = null) {
 
   useEffect(() => {
     if (p2pSession?.p2pState === 'complete') {
+      clearWaitTimer();
       setIsDecrypting(false);
       setSuccess(true);
       setDecryptedFiles(p2pSession.receivedFiles || []);
       stateMachine?.transitionTo(TransferState.COMPLETE);
+    } else if (p2pSession?.p2pState === 'expired' || p2pSession?.p2pExpired) {
+      clearWaitTimer();
+      setIsLoading(false);
+      setIsDecrypting(false);
+      setIsExpired(true);
+      setExpiredReason('expired');
+      setExpiredMessage(p2pSession?.p2pError || 'This transfer session time limit has expired.');
+      stateMachine?.transitionTo(TransferState.EXPIRED);
     } else if (p2pSession?.p2pState === 'error' && p2pSession?.p2pError) {
+      clearWaitTimer();
       setIsLoading(false);
       setIsDecrypting(false);
       setError(p2pSession.p2pError);
       stateMachine?.transitionTo(TransferState.FAILED);
     }
-  }, [p2pSession?.p2pState, p2pSession?.p2pError, p2pSession?.receivedFiles, stateMachine]);
+  }, [p2pSession?.p2pState, p2pSession?.p2pError, p2pSession?.p2pExpired, p2pSession?.receivedFiles, stateMachine, clearWaitTimer]);
 
   const searchCode = useCallback(async (codeInput, targetKey = null) => {
     if (searchInFlightRef.current) return;
@@ -80,6 +103,7 @@ export function useDownload(stateMachine, p2pSession = null) {
     const activeKey = targetKey || parsed.key || extractKeyFromUrl();
     setManualKey(activeKey || '');
 
+    clearWaitTimer();
     searchInFlightRef.current = true;
     setIsLoading(true);
     setError(null);
@@ -109,15 +133,25 @@ export function useDownload(stateMachine, p2pSession = null) {
       activeRoomRef.current = derivedId;
       if (p2pSession?.startReceiverP2P) {
         await p2pSession.startReceiverP2P(derivedId, activeKey);
+        waitTimerRef.current = setTimeout(() => {
+          waitTimerRef.current = null;
+          p2pSession?.stopP2P?.();
+          setIsLoading(false);
+          setError('No active sender found for this code. Make sure the sender has clicked Send and kept their browser tab open, then retry.');
+          stateMachine?.transitionTo(TransferState.TIMEOUT);
+        }, 20000);
+      } else {
+        setIsLoading(false);
       }
     } catch (err) {
+      clearWaitTimer();
       setError(err?.message || 'Could not connect to sender peer.');
       stateMachine?.transitionTo(TransferState.FAILED);
       setIsLoading(false);
     } finally {
       searchInFlightRef.current = false;
     }
-  }, [p2pSession, stateMachine]);
+  }, [p2pSession, stateMachine, clearWaitTimer]);
 
   const downloadSingleFile = useCallback((file) => {
     if (!file || !file.blob) return;
@@ -133,34 +167,49 @@ export function useDownload(stateMachine, p2pSession = null) {
     }, 1000);
   }, []);
 
-  const downloadAsZip = useCallback((filesToZip) => {
+  const downloadAsZip = useCallback(async (filesToZip) => {
     if (!filesToZip || filesToZip.length === 0) return;
 
-    const zipObj = {};
-    Promise.all(
-      filesToZip.map(async (file) => {
-        if (file.data) {
-          zipObj[file.name] = file.data;
-        } else if (file.blob) {
-          zipObj[file.name] = new Uint8Array(await file.blob.arrayBuffer());
-        }
-      })
-    ).then(() => {
-      zip(zipObj, { level: 0 }, (err, zippedData) => {
-        if (err) return;
-        const blob = new Blob([zippedData], { type: 'application/zip' });
-        const url = window.URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `FileShare_Bundle_${filesToZip.length}_files.zip`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        setTimeout(() => {
-          try { window.URL.revokeObjectURL(url); } catch (_) {}
-        }, 1000);
-      });
+    const chunks = [];
+    const zipper = new Zip((err, data) => {
+      if (!err && data && data.byteLength > 0) {
+        chunks.push(data);
+      }
     });
+
+    for (const file of filesToZip) {
+      const entry = new ZipPassThrough(file.name);
+      zipper.add(entry);
+
+      if (file.data) {
+        entry.push(file.data instanceof Uint8Array ? file.data : new Uint8Array(file.data), true);
+      } else if (file.blob && typeof file.blob.stream === 'function') {
+        const reader = file.blob.stream().getReader();
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value) entry.push(value, false);
+        }
+        entry.push(new Uint8Array(0), true);
+      } else if (file.blob) {
+        entry.push(new Uint8Array(await file.blob.arrayBuffer()), true);
+      } else {
+        entry.push(new Uint8Array(0), true);
+      }
+    }
+    zipper.end();
+
+    const blob = new Blob(chunks, { type: 'application/zip' });
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `FileNexa_Bundle_${filesToZip.length}_files.zip`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => {
+      try { window.URL.revokeObjectURL(url); } catch (_) {}
+    }, 1000);
   }, []);
 
   const downloadAllFiles = useCallback(() => {
@@ -198,7 +247,32 @@ export function useDownload(stateMachine, p2pSession = null) {
     }
   }, [decryptedBlobUrl]);
 
+  const cancelDownload = useCallback(() => {
+    clearWaitTimer();
+    p2pSession?.stopP2P?.();
+    setIsLoading(false);
+    setIsDecrypting(false);
+    setProgress(null);
+    setFileInfo(null);
+    setError('Transfer cancelled.');
+    stateMachine?.transitionTo(TransferState.CANCELLED);
+  }, [clearWaitTimer, p2pSession, stateMachine]);
+
+  const expireTransfer = useCallback((message = 'This transfer link time limit has expired.') => {
+    clearWaitTimer();
+    p2pSession?.stopP2P?.();
+    setIsLoading(false);
+    setIsDecrypting(false);
+    setProgress(null);
+    setFileInfo(null);
+    setIsExpired(true);
+    setExpiredReason('expired');
+    setExpiredMessage(message);
+    stateMachine?.transitionTo(TransferState.EXPIRED);
+  }, [clearWaitTimer, p2pSession, stateMachine]);
+
   const resetDownloadState = useCallback(() => {
+    clearWaitTimer();
     p2pSession?.stopP2P?.();
     revokeDecryptedUrl();
     setFileInfo(null);
@@ -214,7 +288,7 @@ export function useDownload(stateMachine, p2pSession = null) {
     setDecryptedFiles([]);
     activeRoomRef.current = null;
     stateMachine?.transitionTo(TransferState.IDLE);
-  }, [p2pSession, revokeDecryptedUrl, stateMachine]);
+  }, [clearWaitTimer, p2pSession, revokeDecryptedUrl, stateMachine]);
 
   return {
     fileInfo,
@@ -234,6 +308,8 @@ export function useDownload(stateMachine, p2pSession = null) {
     setManualKey,
     searchCode,
     executeDownload,
+    cancelDownload,
+    expireTransfer,
     downloadSingleFile,
     downloadAllFiles,
     resetDownloadState,

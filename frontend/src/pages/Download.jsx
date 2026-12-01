@@ -11,6 +11,7 @@ import { ErrorAlert } from '../components/FeedbackStates';
 
 import { CodeSearchInput } from '../components/download/CodeSearchInput';
 import { DownloadFileCard } from '../components/download/DownloadFileCard';
+import { ExpiredFileCard } from '../components/download/ExpiredFileCard';
 import { DecryptedFilesList } from '../components/download/DecryptedFilesList';
 import { FilePreviewModal } from '../components/download/FilePreviewModal';
 
@@ -48,12 +49,17 @@ function DownloadPage() {
     progress,
     error,
     success,
+    isExpired,
+    expiredReason,
+    expiredMessage,
     manualKey,
     needsKey,
     decryptedFiles,
     setManualKey,
     searchCode,
     executeDownload,
+    cancelDownload,
+    expireTransfer,
     downloadSingleFile,
     downloadAllFiles,
     resetDownloadState
@@ -189,11 +195,33 @@ function DownloadPage() {
         isDecrypting={isDecrypting}
       />
 
-      {/* Loading Skeletons */}
-      {isLoading && <FileInfoSkeleton />}
+      {/* Loading Skeletons with live status & cancel */}
+      {isLoading && (
+        <>
+          <div className="status-message info" role="status" style={{ justifyContent: 'space-between' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <Radio size={16} />
+              <span>{p2pStatus || 'Connecting to sender peer...'}</span>
+            </div>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={handleNewSearch}>
+              Cancel
+            </button>
+          </div>
+          <FileInfoSkeleton />
+        </>
+      )}
+
+      {/* Expired Transfer State */}
+      {isExpired && !isLoading && (
+        <ExpiredFileCard
+          reason={expiredReason}
+          customMessage={expiredMessage}
+          onNewSearch={handleNewSearch}
+        />
+      )}
 
       {/* General Error state */}
-      {error && !isLoading && (
+      {error && !isLoading && !isExpired && (
         <ErrorAlert
           message={error}
           onRetry={codeInput ? () => handleSearchCode(codeInput) : null}
@@ -201,7 +229,7 @@ function DownloadPage() {
       )}
 
       {/* Subtle security indicators when idle */}
-      {!fileInfo && !isLoading && !error && !success && (
+      {!fileInfo && !isLoading && !error && !isExpired && !success && (
         <div className="upload-trust-strip animate-in">
           <div className="trust-strip-item">
             <ShieldCheck size={15} className="text-primary" />
@@ -228,6 +256,8 @@ function DownloadPage() {
           isDecrypting={isDecrypting}
           statusMessage={statusMessage}
           onExecuteDownload={executeDownload}
+          onCancelDownload={cancelDownload}
+          onExpire={expireTransfer}
           onPreviewReady={handlePreviewReady}
         />
       )}

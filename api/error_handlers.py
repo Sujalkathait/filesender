@@ -10,6 +10,20 @@ from flask import jsonify, request, send_from_directory
 from api.errors import ApiError
 
 
+def find_frontend_dist(project_root: str = "") -> str | None:
+    """Resolve built frontend dist directory from workspace or packaged api/_frontend_dist."""
+    candidates = []
+    if project_root:
+        candidates.append(os.path.join(project_root, "frontend", "dist"))
+    api_dir = os.path.dirname(os.path.abspath(__file__))
+    candidates.append(os.path.join(os.path.dirname(api_dir), "frontend", "dist"))
+    candidates.append(os.path.join(api_dir, "_frontend_dist"))
+    for path in candidates:
+        if os.path.isdir(path) and os.path.isfile(os.path.join(path, "index.html")):
+            return path
+    return None
+
+
 def register_error_handlers(app, project_root: str):
     """Centralized JSON error handling for the whole app with SPA fallback."""
 
@@ -23,15 +37,13 @@ def register_error_handlers(app, project_root: str):
 
     @app.errorhandler(404)
     def handle_not_found(_):
-        dist_dir = os.path.join(project_root, "frontend", "dist")
-        if os.path.isdir(dist_dir) and not request.path.startswith("/api"):
+        dist_dir = find_frontend_dist(project_root)
+        if dist_dir and not request.path.startswith("/api"):
             rel_path = request.path.lstrip("/")
             target = os.path.join(dist_dir, rel_path)
             if rel_path and os.path.isfile(target):
                 return send_from_directory(dist_dir, rel_path)
-            index_path = os.path.join(dist_dir, "index.html")
-            if os.path.isfile(index_path):
-                return send_from_directory(dist_dir, "index.html")
+            return send_from_directory(dist_dir, "index.html")
         return jsonify({
             "error": "Endpoint not found",
             "code": "not_found",

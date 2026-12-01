@@ -16,12 +16,12 @@ export function ExpiredFileCard({
   const isBurn = reason === 'burned' || (customMessage && customMessage.toLowerCase().includes('burn'));
   const isLimit = reason === 'limit_reached' || (customMessage && customMessage.toLowerCase().includes('limit'));
 
-  let title = 'File Expired';
+  let title = 'Transfer Expired';
   let badgeText = 'Expired';
   let badgeClass = 'badge-slate';
   let Icon = Clock;
-  let primaryExplanation = 'This file is no longer available.';
-  let secondaryExplanation = 'The sharing time limit has expired and the file was automatically deleted from the server.';
+  let primaryExplanation = 'This transfer is no longer available.';
+  let secondaryExplanation = 'The sharing time limit expired and the encrypted session was automatically closed.';
 
   if (isBurn) {
     title = 'File Self-Destructed';

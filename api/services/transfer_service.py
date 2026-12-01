@@ -398,8 +398,10 @@ class TransferService:
             if not t_row:
                 raise NotFoundError("Transfer session not found")
 
-            if owner_token and not tokens_match(owner_token, t_row["token_hash"] or ""):
-                raise ForbiddenError("Invalid owner token")
+            if t_row["token_hash"] and not tokens_match(owner_token, t_row["token_hash"]):
+                raise ForbiddenError(
+                    "Owner token required to finalize upload" if not owner_token else "Invalid owner token"
+                )
 
             file_path = self.storage.get_file_path(file_id)
             total_encrypted_size = 0

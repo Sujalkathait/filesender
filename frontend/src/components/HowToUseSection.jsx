@@ -74,10 +74,9 @@ const FeaturesSection = memo(function FeaturesSection() {
   return (
     <section id="features" className="features-section" aria-label="Key Features">
       <div className="section-header">
-        <span className="section-tag">SECURITY &amp; PERFORMANCE</span>
-        <h2 className="section-title">Built for Secure Sharing</h2>
+        <h2 className="section-title">Built for Direct P2P Sharing</h2>
         <p className="section-subtitle">
-          Engineered for privacy, speed, and zero server knowledge.
+          Encrypted inside your browser with zero server file retention.
         </p>
       </div>
 
@@ -106,10 +105,9 @@ const HowItWorksSection = memo(function HowItWorksSection() {
   return (
     <section id="how-to-use" className="how-it-works-section" aria-label="How It Works">
       <div className="section-header">
-        <span className="section-tag">SIMPLE PROCESS</span>
         <h2 className="section-title">How It Works</h2>
         <p className="section-subtitle">
-          Three simple steps from file selection to encrypted transfer.
+          Select files, share the 6-digit PIN, and stream directly to disk.
         </p>
       </div>
 
@@ -141,10 +139,9 @@ const FaqSection = memo(function FaqSection({ expandedIndex, onToggleFaq }) {
   return (
     <section id="faq" className="faq-section" aria-label="Frequently Asked Questions">
       <div className="section-header">
-        <span className="section-tag">COMMON QUESTIONS</span>
         <h2 className="section-title">Frequently Asked Questions</h2>
         <p className="section-subtitle">
-          Quick answers to help you understand zero-knowledge security.
+          Answers on zero-storage P2P streaming, limits, and browser encryption.
         </p>
       </div>
 

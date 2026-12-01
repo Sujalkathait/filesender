@@ -1,16 +1,13 @@
 import React, { useState, useEffect } from 'react';
-import {
-  HelpCircle, X, Upload, Flame, Radio, Image as ImageIcon,
-  ShieldCheck, Clock, Eye, Check, Info, Database, ArrowRight
-} from 'lucide-react';
-import { FEATURE_EXPLANATIONS, FILE_SHARING_LIFECYCLE_STEPS } from '../../data/guideData';
+import { HelpCircle, X } from 'lucide-react';
+import { FEATURE_EXPLANATIONS } from '../../data/guideData';
 
 /**
  * FeatureGuideModal Component
- * Primary Responsibility: Display comprehensive, point-wise 7-question guide for all features, limits, and storage rules.
+ * Primary Responsibility: Display concise Feature & Privacy Guide for FileNexa P2P transfers.
  */
 export function FeatureGuideModal({ isOpen, onClose }) {
-  const [activeTab, setActiveTab] = useState('file_sharing');
+  const [activeTab, setActiveTab] = useState('p2p_transfer');
 
   useEffect(() => {
     if (!isOpen) return undefined;
@@ -72,20 +69,19 @@ export function FeatureGuideModal({ isOpen, onClose }) {
               </div>
             </div>
 
-            {/* 7-Question Point-Wise Grid */}
             <div className="guide-qa-grid">
               <div className="guide-qa-item">
-                <span className="qa-tag">1. WHAT IS IT?</span>
+                <span className="qa-tag">WHAT IT DOES</span>
                 <p>{currentFeature.whatIsIt}</p>
               </div>
 
               <div className="guide-qa-item">
-                <span className="qa-tag">2. WHY USE IT?</span>
+                <span className="qa-tag">WHY USE IT</span>
                 <p>{currentFeature.whyUseIt}</p>
               </div>
 
               <div className="guide-qa-item guide-qa-item--full">
-                <span className="qa-tag">3. HOW TO USE IT (STEP-BY-STEP)</span>
+                <span className="qa-tag">HOW TO USE IT</span>
                 <ol className="qa-steps-list">
                   {currentFeature.howToUse.map((step, idx) => (
                     <li key={idx}>
@@ -97,29 +93,29 @@ export function FeatureGuideModal({ isOpen, onClose }) {
               </div>
 
               <div className="guide-qa-item">
-                <span className="qa-tag">4. WHAT HAPPENS NEXT?</span>
+                <span className="qa-tag">WHAT HAPPENS NEXT</span>
                 <p>{currentFeature.whatHappensNext}</p>
               </div>
 
               <div className="guide-qa-item">
-                <span className="qa-tag">5. IMPORTANT &amp; LIMITS</span>
+                <span className="qa-tag">IMPORTANT &amp; LIMITS</span>
                 <p>{currentFeature.important}</p>
               </div>
 
               <div className="guide-qa-item">
-                <span className="qa-tag">6. WHERE IS DATA STORED?</span>
+                <span className="qa-tag">WHERE DATA LIVES</span>
                 <p>{currentFeature.whereStored}</p>
               </div>
 
               <div className="guide-qa-item">
-                <span className="qa-tag">7. WHEN IS DATA DELETED?</span>
+                <span className="qa-tag">LIFETIME &amp; CLEANUP</span>
                 <p>{currentFeature.whenDeleted}</p>
               </div>
 
               {currentFeature.example && (
                 <div className="guide-qa-item guide-qa-item--full guide-example-box">
-                  <span className="qa-tag">REAL-WORLD EXAMPLE</span>
-                  <p>💡 {currentFeature.example}</p>
+                  <span className="qa-tag">EXAMPLE</span>
+                  <p>{currentFeature.example}</p>
                 </div>
               )}
             </div>
@@ -128,7 +124,7 @@ export function FeatureGuideModal({ isOpen, onClose }) {
 
         <div className="preview-footer">
           <button className="btn btn-primary btn-md" onClick={onClose}>
-            Got it, Let's Transfer
+            Got it
           </button>
         </div>
       </div>

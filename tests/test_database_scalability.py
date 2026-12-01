@@ -135,10 +135,17 @@ def test_get_db_metrics_method(temp_db):
 
 
 def test_api_endpoint_db_metrics():
-    """Verify that GET /api/v1/system/db-metrics returns 200 OK and valid JSON."""
+    """Verify GET /api/v1/system/db-metrics enforces auth and returns valid JSON when authorized."""
+    from api.config import SECRET_KEY
     app, _ = create_app()
     client = app.test_client()
-    resp = client.get("/api/v1/system/db-metrics")
+    unauth = client.get("/api/v1/system/db-metrics")
+    assert unauth.status_code == 403
+
+    resp = client.get(
+        "/api/v1/system/db-metrics",
+        headers={"Authorization": f"Bearer {SECRET_KEY}"},
+    )
     assert resp.status_code == 200
     data = resp.get_json()
     assert data["database_engine"] == "SQLite"

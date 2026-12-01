@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Eye, X, ChevronUp, ChevronDown, Zap, Sliders, Settings2, Image as ImageIcon } from 'lucide-react';
+import { Eye, X, ChevronUp, ChevronDown, Zap, Sliders, Settings2 } from 'lucide-react';
 import { formatBytes } from '../../utils/format';
 import { OPTIMIZATION_TIERS } from '../../services/smartTransferOptimizer';
 import { FileCategoryIcon } from '../common/FileCategoryIcon';
@@ -52,7 +52,14 @@ export function SingleFileCard({
           <div
             className="file-thumb-container"
             onClick={() => onOpenPreview(file)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onOpenPreview(file);
+              }
+            }}
             title="Click to zoom image preview"
+            aria-label={`Preview ${file.name}`}
             role="button"
             tabIndex={0}
           >

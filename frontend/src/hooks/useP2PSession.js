@@ -2,7 +2,7 @@
  * Zero-Server-Storage P2P WebRTC Session Hook
  * Coordinates WebRTCSession for unlimited-size direct peer-to-peer streaming.
  */
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { WebRTCSession } from '../webrtc';
 
 export function useP2PSession() {
@@ -14,6 +14,7 @@ export function useP2PSession() {
   const [p2pProgress, setP2pProgress] = useState(null);
   const [receivedFiles, setReceivedFiles] = useState([]);
   const [p2pError, setP2pError] = useState(null);
+  const [p2pExpired, setP2pExpired] = useState(false);
 
   const stopP2P = useCallback(() => {
     try { sessionRef.current?.destroy(); } catch (_) {}
@@ -25,19 +26,22 @@ export function useP2PSession() {
     setP2pProgress(null);
     setReceivedFiles([]);
     setP2pError(null);
+    setP2pExpired(false);
   }, []);
 
-  const startSenderP2P = useCallback(async (roomCode, files, password) => {
+  const startSenderP2P = useCallback(async (roomCode, files, password, ttlSeconds = 0) => {
     if (!roomCode || !files?.length) return null;
     stopP2P();
     setP2pState('waiting');
     setP2pStatus('Opening direct P2P channel...');
     setP2pError(null);
+    setP2pExpired(false);
 
     const session = new WebRTCSession({
       roomCode: String(roomCode).toLowerCase(),
       role: 'sender',
       password,
+      ttlSeconds,
       onStatus: (msg) => {
         setP2pStatus(msg);
         const lower = String(msg || '').toLowerCase();
@@ -49,6 +53,12 @@ export function useP2PSession() {
       onProgress: (p) => {
         setP2pState('transferring');
         setP2pProgress(p);
+      },
+      onExpired: (msg) => {
+        setP2pExpired(true);
+        setP2pError(msg || 'Transfer session time limit expired.');
+        setP2pState('expired');
+        setP2pStatus('Transfer time limit expired');
       },
       onError: (err) => {
         const msg = typeof err === 'string' ? err : (err?.message || 'P2P connection error');
@@ -64,7 +74,7 @@ export function useP2PSession() {
     });
 
     sessionRef.current = session;
-    const preparedManifest = await session.prepareFiles(files, password);
+    const preparedManifest = await session.prepareFiles(files, password, ttlSeconds);
 
     try {
       const joined = await session.initSignaling();
@@ -76,10 +86,15 @@ export function useP2PSession() {
         setP2pStatus('Waiting for receiver to enter the 6-digit code...');
       }
     } catch (err) {
+      try { session.destroy(); } catch (_) {}
+      if (sessionRef.current === session) {
+        sessionRef.current = null;
+      }
       setP2pState('error');
-      const msg = err?.message || 'Signaling server unreachable. Ensure the FileShare server is running.';
+      const msg = err?.message || 'Signaling server unreachable. Ensure the FileNexa server is running.';
       setP2pError(msg);
       setP2pStatus(msg);
+      throw err;
     }
 
     return preparedManifest;
@@ -91,6 +106,7 @@ export function useP2PSession() {
     setP2pState('waiting');
     setP2pStatus('Connecting to sender peer...');
     setP2pError(null);
+    setP2pExpired(false);
 
     const session = new WebRTCSession({
       roomCode: String(roomCode).toLowerCase(),
@@ -108,6 +124,12 @@ export function useP2PSession() {
       },
       onFileComplete: (fileRecord) => {
         setReceivedFiles((prev) => [...prev, fileRecord]);
+      },
+      onExpired: (msg) => {
+        setP2pExpired(true);
+        setP2pError(msg || 'This transfer link time limit has expired.');
+        setP2pState('expired');
+        setP2pStatus('Transfer time limit expired');
       },
       onError: (err) => {
         const msg = typeof err === 'string' ? err : (err?.message || 'P2P receive error');
@@ -128,10 +150,15 @@ export function useP2PSession() {
     try {
       await session.initSignaling();
     } catch (err) {
-      setP2pState('error');
+      try { session.destroy(); } catch (_) {}
+      if (sessionRef.current === session) {
+        sessionRef.current = null;
+      }
+      setP2pState((prev) => (prev === 'expired' ? 'expired' : 'error'));
       const msg = err?.message || 'Could not reach signaling server.';
       setP2pError(msg);
       setP2pStatus(msg);
+      throw err;
     }
   }, [stopP2P]);
 
@@ -156,7 +183,7 @@ export function useP2PSession() {
     }
   }, [startReceiverP2P]);
 
-  return {
+  return useMemo(() => ({
     p2pStatus,
     p2pState,
     connectionMode,
@@ -164,6 +191,7 @@ export function useP2PSession() {
     p2pProgress,
     receivedFiles,
     p2pError,
+    p2pExpired,
     startSenderP2P,
     startReceiverP2P,
     acceptP2PTransfer,
@@ -171,5 +199,21 @@ export function useP2PSession() {
     resumeP2P,
     startP2P,
     stopP2P
-  };
+  }), [
+    p2pStatus,
+    p2pState,
+    connectionMode,
+    manifest,
+    p2pProgress,
+    receivedFiles,
+    p2pError,
+    p2pExpired,
+    startSenderP2P,
+    startReceiverP2P,
+    acceptP2PTransfer,
+    pauseP2P,
+    resumeP2P,
+    startP2P,
+    stopP2P
+  ]);
 }

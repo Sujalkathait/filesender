@@ -1,21 +1,27 @@
 /**
- * SecureShare Peer Connection Manager
- * Manages RTCPeerConnection lifecycle, ICE servers, and mode detection (LAN / STUN / TURN).
+ * FileNexa Peer Connection Manager
+ * Manages RTCPeerConnection lifecycle, ICE servers, ICE restart recovery, and mode detection (LAN / STUN / TURN).
  */
+
+import { DEFAULT_MAX_FRAME_PAYLOAD } from './packetFraming.js';
+
+export const DEFAULT_ICE_SERVERS = [
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun1.l.google.com:19302' },
+  { urls: 'stun:stun2.l.google.com:19302' },
+  { urls: 'stun:global.stun.twilio.com:3478' }
+];
 
 export class PeerManager {
   constructor({ iceServers, onIceCandidate, onConnectionStateChange, onModeDetected }) {
-    this.iceServers = iceServers || [
-      { urls: 'stun:stun.l.google.com:19302' },
-      { urls: 'stun:stun1.l.google.com:19302' },
-      { urls: 'stun:stun2.l.google.com:19302' },
-      { urls: 'stun:global.stun.twilio.com:3478' }
-    ];
+    this.iceServers = iceServers && iceServers.length > 0 ? iceServers : DEFAULT_ICE_SERVERS;
     this.onIceCandidate = onIceCandidate;
     this.onConnectionStateChange = onConnectionStateChange;
     this.onModeDetected = onModeDetected;
     this.peerConnection = null;
     this.connectionMode = 'detecting';
+    this._reconnectTimer = null;
+    this._didRestartIce = false;
   }
 
   createPeerConnection() {
@@ -31,14 +37,41 @@ export class PeerManager {
       const state = this.peerConnection.iceConnectionState;
       this.onConnectionStateChange?.(state);
 
+      if (this._reconnectTimer) {
+        clearTimeout(this._reconnectTimer);
+        this._reconnectTimer = null;
+      }
+
       if (state === 'connected' || state === 'completed') {
+        this._didRestartIce = false;
         this.detectConnectionMode();
-      } else if (state === 'failed' || state === 'disconnected') {
-        this.onModeDetected?.('cloud-fallback');
+      } else if (state === 'disconnected') {
+        this.onModeDetected?.('reconnecting');
+        if (!this._didRestartIce && typeof this.peerConnection.restartIce === 'function') {
+          this._reconnectTimer = setTimeout(() => {
+            if (this.peerConnection && this.peerConnection.iceConnectionState === 'disconnected') {
+              this._didRestartIce = true;
+              try { this.peerConnection.restartIce(); } catch (_) {}
+            }
+          }, 3000);
+        }
+      } else if (state === 'failed') {
+        this.onModeDetected?.('failed');
       }
     };
 
     return this.peerConnection;
+  }
+
+  /**
+   * Compute a conservative SCTP-safe frame payload size for DataChannel.send().
+   */
+  getMaxFrameSize() {
+    const sctpMax = this.peerConnection?.sctp?.maxMessageSize;
+    if (typeof sctpMax === 'number' && Number.isFinite(sctpMax) && sctpMax > 2048) {
+      return Math.max(16384, Math.min(32768, Math.floor((sctpMax - 256) / 1024) * 1024));
+    }
+    return DEFAULT_MAX_FRAME_PAYLOAD;
   }
 
   async detectConnectionMode() {
@@ -75,6 +108,10 @@ export class PeerManager {
   }
 
   close() {
+    if (this._reconnectTimer) {
+      clearTimeout(this._reconnectTimer);
+      this._reconnectTimer = null;
+    }
     if (this.peerConnection) {
       try { this.peerConnection.close(); } catch (_) {}
     }

@@ -3,7 +3,27 @@ FileShare Middleware & Security Headers
 Primary Responsibility: Request path rewriting for hosting environments and HTTP security headers.
 """
 
-from api.config import IS_VERCEL, is_vercel
+import os
+from urllib.parse import urlparse
+from api.config import CORS_ORIGINS, CSP_CONNECT_ORIGINS, IS_VERCEL, is_vercel
+
+
+def _build_connect_src() -> str:
+    sources = ["'self'", "wss:", "ws:", "https://vitals.vercel-insights.com"]
+    extra = list(CSP_CONNECT_ORIGINS)
+    if isinstance(CORS_ORIGINS, list):
+        extra.extend(CORS_ORIGINS)
+    for env_key in ("SIGNALING_URL", "VITE_SIGNALING_URL", "VITE_API_URL"):
+        val = os.environ.get(env_key, "").strip()
+        if val:
+            extra.append(val)
+    for item in extra:
+        parsed = urlparse(item)
+        if parsed.scheme in ("http", "https", "ws", "wss") and parsed.netloc:
+            origin = f"{parsed.scheme}://{parsed.netloc}"
+            if origin not in sources:
+                sources.append(origin)
+    return " ".join(sources)
 
 
 class VercelPathMiddleware:
@@ -42,7 +62,7 @@ def apply_security_headers(response):
         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
         "font-src 'self' https://fonts.gstatic.com; "
         "img-src 'self' data: blob:; "
-        "connect-src 'self' wss: ws: https://vitals.vercel-insights.com; "
+        f"connect-src {_build_connect_src()}; "
         "frame-ancestors 'none'; "
         "base-uri 'none'"
     )

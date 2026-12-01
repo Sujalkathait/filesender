@@ -1,19 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import {
-  FileText, Flame, Radio, Key, Loader2, Eye, Lock,
-  ShieldCheck, Clock, CheckCircle2, Shield, Info, Download, Archive
+  Flame, Radio, Key, Eye, ShieldCheck, Clock, Shield, Download, Archive
 } from 'lucide-react';
 import { formatBytes } from '../../utils/format';
-import { MeasurableProgressBar } from '../FeedbackStates';
 import { FileCategoryIcon } from '../common/FileCategoryIcon';
-import { Button } from '../ui/button';
 import { Spinner } from '../ui/spinner';
-import { Progress } from '../ui/progress';
 
 /**
  * DownloadFileCard Component
  * Primary Responsibility: Render receiver file verification overview, metadata telemetry,
- * download limit policy, zero-knowledge reassurance, and download triggers.
+ * security policy, and download/receive triggers.
  */
 export function DownloadFileCard({
   fileInfo,
@@ -27,15 +23,32 @@ export function DownloadFileCard({
   isDecrypting,
   statusMessage,
   onExecuteDownload,
+  onCancelDownload,
   onPreviewReady,
   onExpire
 }) {
   const [now, setNow] = useState(Date.now());
 
+  const isP2P = Boolean(fileInfo?.is_p2p || fileInfo?.zero_server_storage);
+  const expiresAtVal = fileInfo?.expiresAt || fileInfo?.expires_at;
+  const expiresTimestamp = expiresAtVal ? new Date(expiresAtVal).getTime() : 0;
+  const remainingMillis = expiresTimestamp > 0 ? Math.max(0, expiresTimestamp - now) : 0;
+  const totalSeconds = Math.floor(remainingMillis / 1000);
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  const isExpired = expiresTimestamp > 0 && remainingMillis <= 0;
+
   useEffect(() => {
+    if (!expiresTimestamp) return undefined;
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, []);
+  }, [expiresTimestamp]);
+
+  useEffect(() => {
+    if (isExpired && onExpire) {
+      onExpire();
+    }
+  }, [isExpired, onExpire]);
 
   if (!fileInfo) return null;
 
@@ -60,21 +73,6 @@ export function DownloadFileCard({
         ? fileInfo.downloadsRemaining
         : Math.max(0, maxDownloads - downloadCount));
   const isDownExhausted = downloadsRemaining <= 0;
-
-  const isP2P = Boolean(fileInfo.is_p2p || fileInfo.zero_server_storage);
-  const expiresAtVal = fileInfo.expiresAt || fileInfo.expires_at;
-  const expiresTimestamp = expiresAtVal ? new Date(expiresAtVal).getTime() : 0;
-  const remainingMillis = expiresTimestamp > 0 ? Math.max(0, expiresTimestamp - now) : 0;
-  const totalSeconds = Math.floor(remainingMillis / 1000);
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  const isExpired = expiresTimestamp > 0 && remainingMillis <= 0;
-
-  useEffect(() => {
-    if (isExpired && onExpire) {
-      onExpire();
-    }
-  }, [isExpired, onExpire]);
 
   return (
     <div className="file-info animate-in" role="region" aria-label="Transfer Verification & Details">
@@ -106,12 +104,12 @@ export function DownloadFileCard({
           </span>
         </div>
         <div className="telemetry-card">
-          <span className="telemetry-label">{isP2P ? 'Storage' : 'Time Remaining'}</span>
-          <span className={`telemetry-val ${isP2P ? 'text-success' : totalSeconds < 15 ? 'text-warning' : 'text-primary'}`}>
-            {isP2P ? (
-              <><ShieldCheck size={13} /> Zero Server</>
-            ) : (
+          <span className="telemetry-label">{expiresTimestamp > 0 ? 'Time Remaining' : 'Storage'}</span>
+          <span className={`telemetry-val ${expiresTimestamp > 0 ? (totalSeconds < 15 ? 'text-warning' : 'text-primary') : 'text-success'}`}>
+            {expiresTimestamp > 0 ? (
               <><Clock size={13} /> {isExpired ? 'Expired' : `${minutes}m ${seconds < 10 ? '0' : ''}${seconds}s`}</>
+            ) : (
+              <><ShieldCheck size={13} /> Zero Server</>
             )}
           </span>
         </div>
@@ -185,13 +183,23 @@ export function DownloadFileCard({
             <div className="download-progress-left">
               <Spinner size={20} className="download-progress-spinner" />
               <div className="download-progress-info">
-                <span className="download-progress-title">Downloading...</span>
+                <span className="download-progress-title">
+                  {statusMessage || 'Receiving & decrypting...'}
+                </span>
                 <span className="download-progress-bytes">
                   {formatBytes(progress.transferredBytes || 0)} / {formatBytes(progress.totalBytes || fileInfo.original_size)}
                 </span>
               </div>
             </div>
-            <button type="button" className="download-progress-cancel-btn">Cancel</button>
+            {onCancelDownload && (
+              <button
+                type="button"
+                className="download-progress-cancel-btn"
+                onClick={onCancelDownload}
+              >
+                Cancel
+              </button>
+            )}
           </div>
           <div className="download-progress-track">
             <div 
@@ -202,7 +210,30 @@ export function DownloadFileCard({
         </div>
       )}
 
-      {!isBurned && (
+      {!isBurned && isP2P && (
+        <div className="two-step-download-section" style={{ marginTop: 20 }}>
+          <button
+            type="button"
+            className="btn btn-primary btn-lg full-width"
+            onClick={() => onExecuteDownload(true)}
+            disabled={isDecrypting}
+            aria-busy={isDecrypting}
+            aria-label="Receive and save file to disk"
+          >
+            {isDecrypting ? (
+              <>
+                <Spinner size={18} className="mr-2" /> Receiving &amp; Decrypting...
+              </>
+            ) : (
+              <>
+                <Download size={18} className="mr-2" /> Receive &amp; Save to Disk
+              </>
+            )}
+          </button>
+        </div>
+      )}
+
+      {!isBurned && !isP2P && (
         <div className="two-step-download-section" style={{ marginTop: 20 }}>
           <div style={{
             fontSize: '0.75rem',

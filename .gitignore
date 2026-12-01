@@ -12,6 +12,7 @@ env/
 # ─── Build artifacts ────────────────────────────────────────────
 .vercel/
 frontend/dist/
+api/_frontend_dist/
 dist/
 build/
 *.egg-info/

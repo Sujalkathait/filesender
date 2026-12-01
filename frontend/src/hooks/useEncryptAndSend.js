@@ -26,13 +26,15 @@ export function useEncryptAndSend(stateMachine, p2pSession = null) {
   const sendFiles = useCallback(async ({
     files,
     totalSelectedSize,
-    customSettings = null
+    customSettings = null,
+    ttlSeconds = 0
   }) => {
     if (!files || files.length === 0) return;
 
     stateMachine?.transitionTo(TransferState.PREPARE);
     setError(null);
 
+    const effectiveTtl = Number(ttlSeconds) > 0 ? Math.min(86400, Math.round(Number(ttlSeconds))) : 0;
     const smartAnalysis = SmartTransferOptimizer.analyzeBatch(files);
     const primarySmart = files.length === 1 ? SmartTransferOptimizer.analyzeFile(files[0]) : null;
     const primaryName = files.length === 1
@@ -47,7 +49,7 @@ export function useEncryptAndSend(stateMachine, p2pSession = null) {
       const transferCode = createTransferCode(roomId, pin);
 
       if (p2pSession?.startSenderP2P) {
-        await p2pSession.startSenderP2P(roomId, files, pin);
+        await p2pSession.startSenderP2P(roomId, files, pin, effectiveTtl);
       }
 
       let bestUrl = `${window.location.origin}/download?code=${encodeURIComponent(transferCode)}#key=${encodeURIComponent(pin)}`;
@@ -66,7 +68,9 @@ export function useEncryptAndSend(stateMachine, p2pSession = null) {
       setShareUrl(bestUrl);
       stateMachine?.transitionTo(TransferState.WAITING_FOR_RECEIVER);
 
-      const createdAt = new Date().toISOString();
+      const nowMs = Date.now();
+      const createdAt = new Date(nowMs).toISOString();
+      const expiresAt = effectiveTtl > 0 ? new Date(nowMs + effectiveTtl * 1000).toISOString() : null;
       const resultPayload = {
         fileId: roomId,
         transferId: roomId,
@@ -74,7 +78,8 @@ export function useEncryptAndSend(stateMachine, p2pSession = null) {
         pin,
         originalName: primaryName,
         createdAt,
-        expiresAt: null,
+        expiresAt,
+        ttlSeconds: effectiveTtl,
         originalSize: totalSelectedSize,
         fileCount: files.length,
         isBundle: files.length > 1,
@@ -95,7 +100,8 @@ export function useEncryptAndSend(stateMachine, p2pSession = null) {
         fileSize: totalSelectedSize,
         fileCount: files.length,
         createdAt,
-        expiresAt: null,
+        expiresAt,
+        ttlSeconds: effectiveTtl,
         maxDownloads: 0,
         downloadCount: 0,
         downloadsRemaining: null,

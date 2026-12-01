@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Upload, ArrowLeft, Lock, Trash2, History, ShieldCheck, Flame, Radio } from 'lucide-react';
+import { Upload, ArrowLeft, Lock, Trash2, ShieldCheck, Flame, Radio } from 'lucide-react';
 import { copyToClipboard } from '../crypto';
 import { TransferStateMachine, TransferState } from '../stateMachine';
 import { detectFileType } from '../utils/fileType';
@@ -21,9 +21,7 @@ import { FeatureGuideModal } from '../components/upload/FeatureGuideModal';
 import { ShareResultCard } from '../components/upload/ShareResultCard';
 import { SenderHistoryDashboard } from '../components/upload/SenderHistoryDashboard';
 import { QRCodeModal } from '../components/upload/QRCodeModal';
-import { Button } from '../components/ui/button';
 import { Spinner } from '../components/ui/spinner';
-import { EncryptedText } from '../components/ui/encrypted-text';
 
 /**
  * Upload Page Orchestrator Component
@@ -34,6 +32,7 @@ function UploadPage() {
   const [stateMachine] = useState(() => new TransferStateMachine(TransferState.IDLE));
   const [statusMessage, setStatusMessage] = useState('Ready');
   const [copied, setCopied] = useState(false);
+  const [ttlSeconds, setTtlSeconds] = useState(0);
 
   // Advanced Details & Custom Settings state
   const [showAdvancedDetails, setShowAdvancedDetails] = useState(false);
@@ -128,7 +127,8 @@ function UploadPage() {
     await sendFiles({
       files,
       totalSelectedSize,
-      customSettings
+      customSettings,
+      ttlSeconds
     });
   };
 
@@ -145,6 +145,7 @@ function UploadPage() {
     resetSendState();
     stopP2P();
     setCopied(false);
+    setTtlSeconds(0);
     setShowAdvancedDetails(false);
     setShowCustomOverride(false);
     stateMachine.transitionTo(TransferState.IDLE);
@@ -209,15 +210,10 @@ function UploadPage() {
 
       <div className="page-header">
         <h2 className="flex items-center gap-2">
-          <Upload size={22} /> 
-          <EncryptedText 
-            text="Send Files" 
-            encryptedClassName="text-neutral-500"
-            revealedClassName="text-neutral-900 dark:text-white"
-            revealDelayMs={50}
-          />
+          <Upload size={22} />
+          <span>Send Files</span>
         </h2>
-        <p>Drop your file(s) below. Automatically analyzed and protected with zero-knowledge browser encryption.</p>
+        <p>Select your file(s) below to open an end-to-end encrypted direct P2P transfer.</p>
       </div>
 
       <div className="wizard-steps" role="navigation" aria-label="Transfer Steps">
@@ -331,7 +327,11 @@ function UploadPage() {
                 isOverLimit={isOverLimit}
               />
 
-              <VaultSettings onOpenGuide={() => setShowGuideModal(true)} />
+              <VaultSettings
+                ttlSeconds={ttlSeconds}
+                onChangeTtl={setTtlSeconds}
+                onOpenGuide={() => setShowGuideModal(true)}
+              />
 
               <TransferProgress
                 progress={progress}
@@ -381,6 +381,7 @@ function UploadPage() {
         totalSelectedSize={totalSelectedSize}
         isSmartOptimized={isSmartOptimized}
         currentOpt={currentOpt}
+        ttlSeconds={ttlSeconds}
       />
 
       <LocalFilePreviewModal
@@ -396,20 +397,30 @@ function UploadPage() {
       />
 
       {result && (
-        <ShareResultCard
-          result={result}
-          shareUrl={shareUrl}
-          copied={copied}
-          onCopy={handleCopyCode}
-          onNewUpload={handleClearAll}
-          onCancel={async () => {
-            const ok = await cancelTransfer();
-            if (ok) handleClearAll();
-          }}
-          isCancelling={false}
-          onPreviewFile={files.length > 0 ? () => handleOpenLocalPreview(files[0]) : null}
-          p2pState={p2pState}
-        />
+        <>
+          {progress && (
+            <TransferProgress
+              progress={progress}
+              files={files}
+              totalSelectedSize={totalSelectedSize}
+              statusMessage={statusMessage}
+            />
+          )}
+          <ShareResultCard
+            result={result}
+            shareUrl={shareUrl}
+            copied={copied}
+            onCopy={handleCopyCode}
+            onNewUpload={handleClearAll}
+            onCancel={async () => {
+              const ok = await cancelTransfer();
+              if (ok) handleClearAll();
+            }}
+            isCancelling={false}
+            onPreviewFile={files.length > 0 ? () => handleOpenLocalPreview(files[0]) : null}
+            p2pState={p2pState}
+          />
+        </>
       )}
 
       {/* Sender History Dashboard */}

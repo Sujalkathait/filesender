@@ -11,6 +11,11 @@
 
 import { StreamBatchSender, CHUNK_SIZE } from '../chunkManager.js';
 import { SmartTransferOptimizer } from '../services/smartTransferOptimizer.js';
+import {
+  buildLogicalPacket,
+  splitPacketIntoFrames,
+  DEFAULT_MAX_FRAME_PAYLOAD
+} from './packetFraming.js';
 
 export class SenderChannel {
   constructor({
@@ -22,6 +27,7 @@ export class SenderChannel {
     transferId,
     chunkSize = null,
     maxParallelism = null,
+    maxFrameSize = DEFAULT_MAX_FRAME_PAYLOAD,
     onProgress,
     onStatus,
     onComplete,
@@ -34,6 +40,8 @@ export class SenderChannel {
     this.keyMeta = keyMeta;
     this.fileId = fileId;
     this.transferId = transferId;
+    this.maxFrameSize = maxFrameSize || DEFAULT_MAX_FRAME_PAYLOAD;
+    this.nextPacketId = 1;
     this.onProgress = onProgress;
     this.onStatus = onStatus;
     this.onComplete = onComplete;
@@ -97,21 +105,54 @@ export class SenderChannel {
    * Wait for DataChannel buffer to drain below threshold (Backpressure Flow Control)
    */
   async waitForBufferDrain() {
-    if (!this.dataChannel || this.dataChannel.readyState !== 'open') return;
+    if (!this.dataChannel || this.dataChannel.readyState !== 'open') {
+      throw new Error('DataChannel is not open');
+    }
 
     if (this.dataChannel.bufferedAmount > this.bufferThreshold) {
-      // Temporarily throttle parallelism if buffer is severely saturated
       if (this.activeParallelism > 1 && this.dataChannel.bufferedAmount > this.bufferThreshold * 2) {
         this.activeParallelism = Math.max(1, this.activeParallelism - 1);
       }
 
-      await new Promise((resolve) => {
-        const handler = () => {
-          this.dataChannel.removeEventListener('bufferedamountlow', handler);
+      await new Promise((resolve, reject) => {
+        const cleanup = () => {
+          this.dataChannel.removeEventListener('bufferedamountlow', onLow);
+          this.dataChannel.removeEventListener('close', onClose);
+          this.dataChannel.removeEventListener('error', onError);
+        };
+        const onLow = () => {
+          cleanup();
           resolve();
         };
-        this.dataChannel.addEventListener('bufferedamountlow', handler);
+        const onClose = () => {
+          cleanup();
+          reject(new Error('DataChannel closed during transfer'));
+        };
+        const onError = () => {
+          cleanup();
+          reject(new Error('DataChannel error during transfer'));
+        };
+        this.dataChannel.addEventListener('bufferedamountlow', onLow);
+        this.dataChannel.addEventListener('close', onClose);
+        this.dataChannel.addEventListener('error', onError);
+        if (this.dataChannel.bufferedAmount <= this.bufferThreshold) {
+          cleanup();
+          resolve();
+        }
       });
+    }
+  }
+
+  /**
+   * Frame a logical header + payload packet into SCTP-safe WebRTC messages with backpressure.
+   */
+  async sendPacket(headerObj, payload) {
+    const logicalPacket = buildLogicalPacket(headerObj, payload);
+    const packetId = this.nextPacketId++;
+    for (const frame of splitPacketIntoFrames(logicalPacket, packetId, this.maxFrameSize)) {
+      if (this.isCancelled) return;
+      await this.waitForBufferDrain();
+      this.dataChannel.send(frame.buffer.slice(frame.byteOffset, frame.byteOffset + frame.byteLength));
     }
   }
 
@@ -129,11 +170,7 @@ export class SenderChannel {
       for await (const batch of this.streamSender.streamBatches()) {
         if (this.isCancelled) break;
 
-        // Flow control check
-        await this.waitForBufferDrain();
-
-        // Send Batch Header with rich metadata
-        const header = JSON.stringify({
+        await this.sendPacket({
           type: 'BATCH_DATA',
           transferId: batch.transferId,
           fileId: batch.fileId,
@@ -151,21 +188,10 @@ export class SenderChannel {
           bufferLevel: this.plan.bufferLevel,
           maxParallelism: this.plan.maxParallelism,
           isSmartOptimized: this.plan.isSmartOptimized
-        });
-
-        // Prefix header length (4 bytes) + UTF-8 header + Encrypted Batch Payload
-        const headerBytes = new TextEncoder().encode(header);
-        const packet = new Uint8Array(4 + headerBytes.length + batch.data.byteLength);
-        const view = new DataView(packet.buffer);
-        view.setUint32(0, headerBytes.length, false);
-        packet.set(headerBytes, 4);
-        packet.set(new Uint8Array(batch.data), 4 + headerBytes.length);
-
-        this.dataChannel.send(packet.buffer);
+        }, batch.data);
       }
 
       if (!this.isCancelled) {
-        // Send Completion EOF Message
         this.dataChannel.send(JSON.stringify({
           type: 'TRANSFER_COMPLETE',
           fileId: this.fileId,
@@ -194,9 +220,7 @@ export class SenderChannel {
 
     try {
       const chunk = await this.streamSender.retransmitChunk(chunkIndex);
-      await this.waitForBufferDrain();
-
-      const header = JSON.stringify({
+      await this.sendPacket({
         type: 'CHUNK_RETRY',
         transferId: chunk.transferId,
         fileId: chunk.fileId,
@@ -208,16 +232,7 @@ export class SenderChannel {
         mimeType: chunk.mimeType,
         checksum: chunk.checksum,
         encryptedChecksum: chunk.encryptedChecksum
-      });
-
-      const headerBytes = new TextEncoder().encode(header);
-      const packet = new Uint8Array(4 + headerBytes.length + chunk.data.byteLength);
-      const view = new DataView(packet.buffer);
-      view.setUint32(0, headerBytes.length, false);
-      packet.set(headerBytes, 4);
-      packet.set(new Uint8Array(chunk.data), 4 + headerBytes.length);
-
-      this.dataChannel.send(packet.buffer);
+      }, chunk.data);
     } catch (err) {
       this.onError?.(`Failed to retransmit chunk ${chunkIndex}: ${err.message}`);
     }
@@ -237,9 +252,7 @@ export class SenderChannel {
 
     try {
       const batch = await this.streamSender.processBatch(batchIndex);
-      await this.waitForBufferDrain();
-
-      const header = JSON.stringify({
+      await this.sendPacket({
         type: 'BATCH_RETRY',
         batchIndex: batch.batchIndex,
         totalBatches: batch.totalBatches,
@@ -247,16 +260,7 @@ export class SenderChannel {
         endChunk: batch.endChunk,
         chunkSize: batch.chunkSize,
         batchChecksum: batch.batchChecksum
-      });
-
-      const headerBytes = new TextEncoder().encode(header);
-      const packet = new Uint8Array(4 + headerBytes.length + batch.data.byteLength);
-      const view = new DataView(packet.buffer);
-      view.setUint32(0, headerBytes.length, false);
-      packet.set(headerBytes, 4);
-      packet.set(new Uint8Array(batch.data), 4 + headerBytes.length);
-
-      this.dataChannel.send(packet.buffer);
+      }, batch.data);
     } catch (err) {
       this.onError?.(`Failed to retransmit batch ${batchIndex}: ${err.message}`);
     }

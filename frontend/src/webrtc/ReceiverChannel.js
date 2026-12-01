@@ -9,6 +9,7 @@
 import { StreamBatchReceiver } from '../chunkManager.js';
 import { deriveKey } from '../crypto.js';
 import { hexToBytes } from '../hexUtils.js';
+import { FrameReassembler } from './packetFraming.js';
 
 export class ReceiverChannel {
   constructor({ dataChannel, fileMeta, onProgress, onStatus, onComplete, onError, attachListeners = true }) {
@@ -20,6 +21,7 @@ export class ReceiverChannel {
     this.onError = onError;
 
     this.streamReceiver = null;
+    this.frameReassembler = new FrameReassembler();
     this.key = null;
     this.baseIV = null;
     this.isCancelled = false;
@@ -64,7 +66,7 @@ export class ReceiverChannel {
     const ivHex = this.fileMeta?.iv;
     const saltHex = this.fileMeta?.salt;
 
-    if (!password || !ivHex || !saltHex) {
+    if (!ivHex || !saltHex || (!this.fileMeta?.encryptionKey && !password)) {
       throw new Error('Missing decryption parameters (password, IV, or Salt)');
     }
 
@@ -74,7 +76,7 @@ export class ReceiverChannel {
       throw new Error('Invalid IV or Salt format');
     }
 
-    this.key = await deriveKey(password, salt);
+    this.key = this.fileMeta?.encryptionKey || await deriveKey(password, salt);
 
     this.streamReceiver = new StreamBatchReceiver({
       fileMeta: this.fileMeta,
@@ -86,8 +88,9 @@ export class ReceiverChannel {
       onError: this.onError
     });
 
-    // Attempt direct disk stream initialization (only works under user gesture)
-    if (this.fileMeta?.useDirectDisk !== false) {
+    if (this.fileMeta?.writableStream) {
+      this.streamReceiver.setWritableStream(this.fileMeta.writableStream);
+    } else if (this.fileMeta?.useDirectDisk === true) {
       try {
         await this.streamReceiver.initDirectDiskStream(this.fileMeta.name || this.fileMeta.originalName || this.fileMeta.original_name);
       } catch (_) {
@@ -96,7 +99,10 @@ export class ReceiverChannel {
     }
   }
 
-  async handleIncomingPacket(packet) {
+  async handleIncomingPacket(rawBytes) {
+    const { complete, packet } = this.frameReassembler.push(rawBytes);
+    if (!complete || !packet) return;
+
     if (packet.length < 4) return;
     if (!this.streamReceiver) {
       await this.initializeReceiver();
@@ -110,6 +116,9 @@ export class ReceiverChannel {
 
     const view = new DataView(packet.buffer, packet.byteOffset, packet.byteLength);
     const headerLength = view.getUint32(0, false);
+    if (headerLength === 0 || 4 + headerLength > packet.length) {
+      throw new Error('Malformed packet header received');
+    }
     const headerBytes = packet.subarray(4, 4 + headerLength);
     const headerJson = new TextDecoder().decode(headerBytes);
     const meta = JSON.parse(headerJson);
@@ -181,6 +190,7 @@ export class ReceiverChannel {
 
   cancel() {
     this.isCancelled = true;
+    this.frameReassembler?.clear();
     this.streamReceiver?.cancel();
     try {
       if (this.dataChannel && this.dataChannel.readyState === 'open') {
