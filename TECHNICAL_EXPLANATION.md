@@ -19,9 +19,8 @@
 8. [Network Stack & OSI / TCP-IP Model Mapping](#8-network-stack--osi--tcp-ip-model-mapping)
 9. [Security Defenses & Threat Modeling (STRIDE)](#9-security-defenses--threat-modeling-stride)
 10. [In-Browser File Preview & File System Access API](#10-in-browser-file-preview--file-system-access-api)
-11. [Steganography Image Vault (Concealing Files in Pixels)](#11-steganography-image-vault-concealing-files-in-pixels)
-12. [Complete End-to-End Transmission Walkthrough](#12-complete-end-to-end-transmission-walkthrough)
-13. [Top 75 Viva Questions & Answers (Comprehensive Examiner Cheat Sheet)](#13-top-75-viva-questions--answers-comprehensive-examiner-cheat-sheet)
+11. [Complete End-to-End Transmission Walkthrough](#11-complete-end-to-end-transmission-walkthrough)
+12. [Top Viva Questions & Answers (Comprehensive Examiner Cheat Sheet)](#12-top-viva-questions--answers-comprehensive-examiner-cheat-sheet)
 
 ---
 
@@ -325,24 +324,7 @@ FileShare is modeled against the industry-standard **STRIDE** security framework
 
 ---
 
-## 11. Steganography Image Vault (Concealing Files in Pixels)
-
-### 11.1 What is Steganography?
-- **Cryptography** scrambles a secret message so unauthorized parties cannot read it (it looks like gibberish).
-- **Steganography** hides the fact that a secret message even exists!
-
-### 11.2 How FileShare's Image Vault Works
-1. The sender uploads an encrypted file (<10 MB) and chooses **Steganography Vault Mode**.
-2. The browser generates a deep-space digital artwork on an HTML5 `<canvas>`.
-3. It takes the encrypted binary bytes and injects them into the **Least Significant Bits (LSB)** of the Red, Green, and Blue pixel color channels.
-4. Changing the lowest bit of a color value (e.g. changing Red from `240` to `241`) is completely invisible to the human eye.
-5. The output is a standard `.png` image file.
-6. Anyone inspecting network traffic or server storage only sees a normal picture.
-7. The receiver's browser loads the image into a canvas, extracts the embedded bits from the pixels, reconstructs the encrypted file, and decrypts it with the PIN!
-
----
-
-## 12. Complete End-to-End Transmission Walkthrough
+## 11. Complete End-to-End Transmission Walkthrough
 
 **Scenario**: Alice sends a 50 MB video (`presentation.mp4`) to Bob with a 60-second self-destruct timer.
 
@@ -466,22 +448,16 @@ FileShare is modeled against the industry-standard **STRIDE** security framework
 
 ---
 
-### 🎯 Features, Steganography & Edge Cases Questions
-41. **What is Steganography?**  
-    *Answer*: The practice of concealing a secret file within another ordinary file (such as hiding an encrypted PDF inside the pixels of an image).
-42. **How does Least Significant Bit (LSB) steganography work?**  
-    *Answer*: It replaces the last bit of the Red, Green, and Blue color values with secret data bits. Because the change is so tiny, the human eye cannot detect any difference.
-43. **What is the maximum file size for Steganography Vault Mode?**  
-    *Answer*: Up to 10 MB, because larger files require excessively massive pixel canvases.
-44. **Can receivers preview files without downloading them?**  
+### 🎯 Features & Edge Cases Questions
+41. **Can receivers preview files without downloading them?**  
     *Answer*: Yes, via the in-browser preview modal which renders images, video, audio, PDFs, text, and code without burning the file.
-45. **What is the `owner_token`?**  
+42. **What is the `owner_token`?**  
     *Answer*: A secret token returned only to the sender upon upload. It allows the sender to delete or cancel their active transfer at any time.
-46. **What is personal storage quota?**  
+43. **What is personal storage quota?**  
     *Answer*: Each anonymous user ID is limited to 1 GB of active storage at any given time to prevent abuse.
-47. **What happens if a user loses their internet connection mid-upload?**  
-    *Answer*: FileShare's chunking architecture allows single-chunk retry. If the transfer is completely abandoned, the server's background cleanup sweeps and deletes the orphaned chunks after expiry.
-48. **What does the QR code encode?**  
+44. **What happens if a user loses their internet connection mid-upload?**  
+    *Answer*: Filenexa's chunking architecture allows single-chunk retry. If the transfer is completely abandoned, the server's background cleanup sweeps and deletes the orphaned chunks after expiry.
+45. **What does the QR code encode?**  
     *Answer*: A full URL containing the transfer ID and the 6-digit PIN in the URL hash fragment (`#key=839201`).
 49. **Why is the key stored in the URL hash fragment (`#key=`) instead of query parameters?**  
     *Answer*: Browsers never send the URL hash fragment to web servers in HTTP requests. This preserves Zero-Knowledge security.

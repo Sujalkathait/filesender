@@ -1,6 +1,6 @@
 {
-  "name": "FileShare — Private File Transfer",
-  "short_name": "FileShare",
+  "name": "Filenexa — Private File Transfer",
+  "short_name": "Filenexa",
   "description": "Zero-knowledge end-to-end encrypted file sharing directly in your browser.",
   "start_url": "/",
   "display": "standalone",

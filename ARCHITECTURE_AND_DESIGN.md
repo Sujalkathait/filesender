@@ -250,7 +250,6 @@ Motion in FileShare is purposeful and communicates state transitions without del
 - Client transfer implementations adhere to a common interface (`executeTransfer()`, `pause()`, `cancel()`):
   1. `WebRTCDirectStrategy`: Peer-to-peer over SCTP DataChannels.
   2. `CloudRelayStrategy`: Server-relayed chunked multipart HTTP.
-  3. `SteganographyStrategy`: Encrypted pixel payload embedding.
 
 ---
 

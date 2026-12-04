@@ -25,7 +25,6 @@ export function TransferConfirmModal({
   totalSelectedSize,
   isSmartOptimized,
   currentOpt,
-  useSteganography,
   expiryHours
 }) {
   const closeBtnRef = useRef(null);
@@ -77,11 +76,7 @@ export function TransferConfirmModal({
           </div>
           <div className="confirmation-row">
             <label>Sharing Mode</label>
-            <span>
-              {useSteganography
-                ? 'Burn-on-Read (Self-Destruct) + Steganography'
-                : 'Burn-on-Read (Self-Destruct)'}
-            </span>
+            <span>Burn-on-Read (Self-Destruct)</span>
           </div>
           <div className="confirmation-row" style={{ borderBottom: 'none' }}>
             <label>Code Expiry</label>

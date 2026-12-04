@@ -30,10 +30,10 @@ export function getFileSizeTier(bytes = 0) {
       tier: 'tiny',
       label: 'Tiny (< 1 MB)',
       badgeClass: 'badge-emerald',
-      description: 'Instant transfer with zero server strain. Steganography Image Vault & Burn-on-Read recommended.',
+      description: 'Instant transfer with zero server strain. Burn-on-Read self-destruction enabled.',
       suggestP2P: false,
-      stegoRecommended: true,
-      optimizationTip: 'Sub-second client encryption • Steganography capable'
+      stegoRecommended: false,
+      optimizationTip: 'Sub-second client encryption • Direct stream'
     };
   }
 

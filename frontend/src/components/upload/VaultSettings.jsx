@@ -1,5 +1,5 @@
 import React from 'react';
-import { Flame, Image as ImageIcon, Radio, Clock, HelpCircle, ShieldCheck, Info } from 'lucide-react';
+import { Flame, Radio, Clock, HelpCircle, ShieldCheck, Info } from 'lucide-react';
 
 const EXPIRY_PRESETS = [
   { value: 15, label: '15s', fullLabel: '15 seconds', hint: 'Ultra fast instant burn' },
@@ -13,13 +13,11 @@ const EXPIRY_PRESETS = [
 
 /**
  * VaultSettings Component
- * Primary Responsibility: Handle security & privacy options (Steganography, Direct P2P)
+ * Primary Responsibility: Handle security & privacy options (Direct P2P)
  * and code expiry countdown selection (15s up to 3 minutes).
  * Burn After Read is always enabled — no toggle needed.
  */
 export function VaultSettings({
-  useSteganography,
-  setUseSteganography,
   useP2P,
   setUseP2P,
   expiryHours,
@@ -56,38 +54,6 @@ export function VaultSettings({
 
       {/* Compact Toggles Grid */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 8, marginBottom: 10 }}>
-        {/* Option: Steganography */}
-        <label
-          className={`compact-toggle-card ${useSteganography ? 'active' : ''}`}
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            padding: '8px 12px',
-            border: `1px solid ${useSteganography ? 'var(--accent, #0066ff)' : 'var(--border-default, #e2e8f0)'}`,
-            borderRadius: '8px',
-            background: useSteganography ? 'var(--accent-subtle, #eff6ff)' : 'var(--bg-surface, #f9fafb)',
-            cursor: isTransferring ? 'not-allowed' : 'pointer',
-            userSelect: 'none',
-            fontSize: '0.8125rem'
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <ImageIcon size={16} className="text-success" />
-            <div>
-              <div style={{ fontWeight: 600, color: 'var(--fg-default)' }}>Steganography Vault</div>
-              <div style={{ fontSize: '0.725rem', color: 'var(--fg-muted)' }}>Hide encrypted file in PNG image (&lt;10 MB)</div>
-            </div>
-          </div>
-          <input
-            type="checkbox"
-            checked={useSteganography}
-            disabled={isTransferring}
-            onChange={(e) => setUseSteganography(e.target.checked)}
-            style={{ accentColor: 'var(--accent, #0066ff)', marginLeft: 8 }}
-          />
-        </label>
-
         {/* Option: Direct P2P */}
         <label
           className={`compact-toggle-card ${useP2P ? 'active' : ''}`}

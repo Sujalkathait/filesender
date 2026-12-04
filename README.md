@@ -36,9 +36,9 @@ We have prepared two in-depth guides for learning, viva questions, and technical
 
 ---
 
-## 📌 What is FileShare? (Explained in Simple Points)
+## 📌 What is Filenexa? (Explained in Simple Points)
 
-**FileShare** is a secure, private, and high-speed web application for sending files over the internet.
+**Filenexa** is a secure, private, and high-speed web application for sending files over the internet.
 
 - **Your Files Stay 100% Private:** Your files are locked (encrypted) inside your browser before they ever leave your computer or phone.
 - **The Server Never Sees Your Data:** The server only holds scrambled binary code (ciphertext). The server does not have the key and cannot read your files.
@@ -52,7 +52,7 @@ We have prepared two in-depth guides for learning, viva questions, and technical
 
 ## 💡 Why Did We Build It? (The Real-World Problem)
 
-| Traditional Cloud Drives (Google Drive, Dropbox, WeTransfer) | FileShare |
+| Traditional Cloud Drives (Google Drive, Dropbox, WeTransfer) | Filenexa |
 | :--- | :--- |
 | **Servers can read your files**: Files are stored unencrypted on company servers. Employees or hackers can inspect them. | **Zero-Knowledge**: Files are locked with AES-256-GCM in your browser. Nobody else has the key. |
 | **Files stay online forever**: Files remain on their servers until you remember to manually delete them. | **Ephemeral & Self-Destructing**: Files auto-purge in 15s–180s or self-destruct after 1 download. |
@@ -114,7 +114,6 @@ graph LR
 ### 4. 🌐 Dual Transfer Modes (Hybrid Architecture)
 - **Direct WebRTC Peer-to-Peer**: When both users are on the page, files stream directly between browser tabs through an encrypted WebRTC DataChannel. The file never touches any server disk.
 - **Cloud Encrypted Relay Fallback**: If firewalls or network restrictions block P2P, the file seamlessly uses our fast Flask REST API relay.
-- **Steganography Image Vault**: Hides encrypted file bytes inside the pixels of a PNG image (<10 MB) for covert transfer.
 
 ### 5. 👁️ In-Browser Preview (Safe Inspection)
 - Receivers can preview images, videos, audio, PDF documents, text, and source code directly in the browser modal before saving to disk.
@@ -279,7 +278,8 @@ cd frontend && npm run build
 ## 👨‍💻 Author & Project Architect
 
 **Built by Sujal Kathait**  
-*FileShare — Send, Share and Done. Production-ready, zero-knowledge browser-encrypted file sharing.*
+*Filenexa — Send, Share and Done. Production-ready, zero-knowledge browser-encrypted file sharing.*  
+**GitHub:** [https://github.com/Sujalkathait/filesender](https://github.com/Sujalkathait/filesender)
 
 ---
 

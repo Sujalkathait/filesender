@@ -60,7 +60,7 @@ async function runTests() {
 
   // Smart Transfer Optimization Tiers (0 to 1 GB)
   check('tier: empty', getFileSizeTier(0).tier === 'empty');
-  check('tier: tiny (<1 MB)', getFileSizeTier(500 * 1024).tier === 'tiny' && getFileSizeTier(500 * 1024).stegoRecommended === true);
+  check('tier: tiny (<1 MB)', getFileSizeTier(500 * 1024).tier === 'tiny');
   check('tier: small (1-25 MB)', getFileSizeTier(15 * 1024 * 1024).tier === 'small');
   check('tier: medium (25-100 MB)', getFileSizeTier(60 * 1024 * 1024).tier === 'medium');
   check('tier: large (100-500 MB)', getFileSizeTier(300 * 1024 * 1024).tier === 'large');

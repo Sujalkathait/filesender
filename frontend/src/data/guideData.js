@@ -25,7 +25,7 @@ export const FILE_SHARING_LIFECYCLE_STEPS = [
     step: 3,
     title: 'Choose Settings',
     desc: 'Burn After Read is always enabled. Files auto self-destruct after download.',
-    detail: 'Optionally enable Steganography Vault or Direct P2P. Select expiry countdown (15s up to 3 min).'
+    detail: 'Optionally enable Direct P2P. Select expiry countdown (15s up to 3 min).'
   },
   {
     step: 4,
@@ -126,26 +126,6 @@ export const FEATURE_EXPLANATIONS = [
     whereStored: 'Zero server file storage. File data exists only in browser memory and local disk on the two devices.',
     whenDeleted: 'No server cleanup needed because file data was never stored on the server.',
     example: 'Transferring a video file directly from your laptop to a colleague’s computer across the office or globe.'
-  },
-  {
-    id: 'steganography_vault',
-    icon: ImageIcon,
-    title: 'Steganography Image Vault',
-    badge: 'Covert Photo Vault',
-    badgeColor: 'badge-emerald',
-    whatIsIt: 'Invisibly conceals encrypted files inside the pixel color data of a standard PNG photo.',
-    whyUseIt: 'Provides plausible deniability and allows sensitive files to bypass strict network inspection and firewalls.',
-    howToUse: [
-      'Toggle "Steganography Image Vault" ON in Vault Options.',
-      'Upload your confidential file (under 10 MB).',
-      'The output image looks like a regular picture to human eyes and image viewers.',
-      'Recipient enters the code to extract and decrypt the hidden file payload.'
-    ],
-    whatHappensNext: 'Ciphertext bytes are blended into the least significant bits of image pixels. Deep packet inspection tools only see standard image traffic.',
-    important: 'Supported for files up to 10 MB. Requires a carrier image with sufficient pixel resolution.',
-    whereStored: 'Carrier image with embedded ciphertext stored temporarily on server until expiry.',
-    whenDeleted: 'Deleted automatically when transfer expires or download is completed.',
-    example: 'Sending a private recovery seed disguised as a photo through a restricted corporate firewall.'
   },
   {
     id: 'zero_knowledge_crypto',
@@ -285,15 +265,6 @@ export const QUICK_PICK_CARDS = [
     badge: 'Device-to-Device',
     badgeColor: 'badge-slate',
     answer: 'Use WebRTC P2P. Both devices connect live and stream data directly between browsers with zero server disk storage.',
-    link: '/upload'
-  },
-  {
-    icon: ImageIcon,
-    title: 'Steganography Vault',
-    question: 'Need to hide a confidential file inside an innocent photo?',
-    badge: 'Covert Vault',
-    badgeColor: 'badge-emerald',
-    answer: 'Use Steganography Vault. It conceals encrypted data inside PNG photo pixels for complete plausible deniability.',
     link: '/upload'
   }
 ];

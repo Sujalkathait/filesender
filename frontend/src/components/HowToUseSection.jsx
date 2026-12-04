@@ -31,20 +31,20 @@ const HOW_IT_WORKS_STEPS = [
   {
     step: '1',
     icon: FileUp,
-    title: 'Select Files',
-    desc: 'Choose up to 20 files. Your browser automatically encrypts them locally with AES-256-GCM.'
+    title: 'Select Files (Up to 1 GB / 20 Files)',
+    desc: 'Pick 1 to 20 files (up to 1 GB total). Your browser slices them into ~2–4 MB streams and encrypts them locally with AES-256-GCM.'
   },
   {
     step: '2',
     icon: QrCode,
-    title: 'Share Code or QR',
-    desc: 'Receive an instant 6-digit transfer code and dynamic QR code to share securely with your recipient.'
+    title: 'Set Expiry & Share 6-Digit Code / QR',
+    desc: 'Choose an auto-wipe timer (15s to 3 min) and share the 6-digit OTP code or dynamic QR code with your recipient.'
   },
   {
     step: '3',
     icon: DownloadCloud,
-    title: 'Receive & Decrypt',
-    desc: 'The recipient enters the code to decrypt and download files directly in their browser.'
+    title: 'Preview, Decrypt & Burn After Read',
+    desc: 'The recipient enters the code to preview safely or save directly to disk. Once downloaded, the file self-destructs from the server.'
   }
 ];
 
@@ -63,7 +63,7 @@ const MINIMAL_FAQS = [
   },
   {
     q: 'Do I or the recipient need an account?',
-    a: 'No. FileShare requires zero registration, zero accounts, and zero app installations. Transfers work entirely in any standard modern web browser.'
+    a: 'No. Filenexa requires zero registration, zero accounts, and zero app installations. Transfers work entirely in any standard modern web browser.'
   }
 ];
 

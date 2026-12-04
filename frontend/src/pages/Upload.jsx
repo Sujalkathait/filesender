@@ -45,7 +45,6 @@ function UploadPage() {
   const [isCancelling, setIsCancelling] = useState(false);
 
   // Vault Options
-  const [useSteganography, setUseSteganography] = useState(false);
   const burnOnRead = true; // Always enabled — permanent self-destruct after max downloads
   const maxDownloads = 10;  // Step 2 allows up to 10 saves before automatic permanent deletion
   const [expiryHours, setExpiryHours] = useState(1200); // Default: 20 minutes (1200 seconds)
@@ -145,7 +144,6 @@ function UploadPage() {
     try {
       await sendFiles({
         files,
-        useSteganography,
         burnOnRead,
         expiryHours,
         maxDownloads,
@@ -353,8 +351,6 @@ function UploadPage() {
               />
 
               <VaultSettings
-                useSteganography={useSteganography}
-                setUseSteganography={setUseSteganography}
                 useP2P={useP2P}
                 setUseP2P={setUseP2P}
                 expiryHours={expiryHours}
@@ -411,7 +407,6 @@ function UploadPage() {
         totalSelectedSize={totalSelectedSize}
         isSmartOptimized={isSmartOptimized}
         currentOpt={currentOpt}
-        useSteganography={useSteganography}
         expiryHours={expiryHours}
       />
 

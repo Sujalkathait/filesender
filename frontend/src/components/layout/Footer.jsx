@@ -1,6 +1,6 @@
 import React, { memo } from 'react';
 import { Link } from 'react-router-dom';
-import { Zap, Upload, Download, BookOpen, Layers, HelpCircle } from 'lucide-react';
+import { Zap, Upload, Download, BookOpen, HelpCircle, Github } from 'lucide-react';
 import brandLogo from '../../image/icons.png';
 
 /**
@@ -13,11 +13,11 @@ export const Footer = memo(function Footer({ onScrollToSection }) {
       <div className="footer-container">
         <div className="footer-brand">
           <div className="footer-logo">
-            <img src={brandLogo} alt="FileShare Logo" className="footer-logo-img" />
-            <span>FileShare</span>
+            <img src={brandLogo} alt="Filenexa Logo" className="footer-logo-img" />
+            <span>Filenexa</span>
           </div>
           <p className="footer-quote-text">
-            FileShare &mdash; Secure, simple file sharing.
+            Filenexa &mdash; Zero-knowledge encrypted file sharing.
           </p>
         </div>
         <div className="footer-links">
@@ -30,10 +30,25 @@ export const Footer = memo(function Footer({ onScrollToSection }) {
           <Link to="/#faq" onClick={(e) => onScrollToSection(e, 'faq')}>
             <HelpCircle size={13} /> FAQ
           </Link>
+          <a
+            href="https://github.com/Sujalkathait/filesender"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <Github size={13} /> GitHub Repo
+          </a>
         </div>
       </div>
       <div className="footer-credits">
-        Built by Sujal Kathait
+        Built by <strong>Sujal Kathait</strong> &bull;{' '}
+        <a
+          href="https://github.com/Sujalkathait/filesender"
+          target="_blank"
+          rel="noopener noreferrer"
+          style={{ color: 'inherit', textDecoration: 'underline', textUnderlineOffset: '3px' }}
+        >
+          github.com/Sujalkathait/filesender
+        </a>
       </div>
     </footer>
   );
