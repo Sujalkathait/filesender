@@ -1,15 +1,52 @@
 /**
- * Custom hook for Zero-Server-Storage P2P Receiving & Decryption.
- * Connects to sender peer via WebRTC signaling, displays incoming manifest,
- * and streams decrypted files directly to disk (unlimited size) or Blob.
+ * Custom hook for downloading, decrypting, and processing received files.
+ * (LLD: Transfer Manager - Receiver Hook)
  */
 
-import { useState, useRef, useCallback, useEffect } from 'react';
-import { extractKeyFromUrl, parseTransferCode, deriveFileId } from '../crypto';
-import { Zip, ZipPassThrough } from 'fflate';
+import { useState, useRef, useCallback } from 'react';
+import { decryptFile, extractKeyFromUrl, parseTransferCode, isChunkedMarker, isValidTransferCodeInput, computeAccessProof, deriveFileId } from '../crypto';
+import { unpackFiles } from '../fileManager';
+import { zip } from 'fflate';
+import { extractPayloadFromImage } from '../steganography';
+import { api } from '../services/api';
+import { createProgressThrottle } from '../services/progress';
 import { TransferState } from '../stateMachine';
 
-export function useDownload(stateMachine, p2pSession = null) {
+/** Cheap guard: only attempt stego extraction for actual PNG files. */
+async function isPngBlob(blob) {
+  try {
+    const head = new Uint8Array(await blob.slice(0, 8).arrayBuffer());
+    return head.length >= 8 && head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47;
+  } catch (_) {
+    return false;
+  }
+}
+
+function mapDownloadError(err, fallback) {
+  const status = err.status;
+  const msg = (err.message || '').toLowerCase();
+  const name = err.name || '';
+  if (status === 429) return 'Rate limit exceeded: Too many requests. Please wait 30 seconds and retry.';
+  if (status === 413) return 'File exceeds maximum size limit (1 GB).';
+  if (status === 410 || msg.includes('expired') || msg.includes('gone') || msg.includes('deleted')) {
+    if (msg.includes('preview')) return 'In-browser preview limit reached for this transfer. Click Save & Download directly.';
+    if (msg.includes('limit') || msg.includes('maximum') || msg.includes('reached')) return 'The download limit has been reached. This file is no longer available.';
+    if (msg.includes('burn') || msg.includes('self-destruct')) return 'This file had Burn After Read enabled and was permanently deleted upon download.';
+    return 'This file is no longer available because the sharing time limit has expired.';
+  }
+  if (status === 403) return 'Access proof error: Please ensure you pasted the full transfer code rather than just the file ID.';
+  if (status === 404) return 'Transfer not found: The code does not exist or was deleted by the sender.';
+  if (status === 400) return 'Invalid transfer code format. Please check the code and try again.';
+  if (name === 'AbortError' || msg.includes('timeout') || msg.includes('failed to fetch') || msg.includes('network')) {
+    return 'Network error: Cannot reach FileShare server. Please verify your connection and retry.';
+  }
+  if (name === 'OperationError' || msg.includes('operationerror') || msg.includes('decrypt') || msg.includes('tag')) {
+    return 'Decryption failed: The encryption key is incorrect or data was corrupted during transfer.';
+  }
+  return fallback;
+}
+
+export function useDownload(stateMachine) {
   const [fileInfo, setFileInfo] = useState(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isDecrypting, setIsDecrypting] = useState(false);
@@ -26,84 +63,53 @@ export function useDownload(stateMachine, p2pSession = null) {
   const [decryptedBlobUrl, setDecryptedBlobUrl] = useState(null);
 
   const searchInFlightRef = useRef(false);
-  const activeRoomRef = useRef(null);
-  const waitTimerRef = useRef(null);
 
-  const clearWaitTimer = useCallback(() => {
-    if (waitTimerRef.current) {
-      clearTimeout(waitTimerRef.current);
-      waitTimerRef.current = null;
+  const fetchServerFileInfo = useCallback(async (id, activeKey) => {
+    if (!activeKey) {
+      setNeedsKey(true);
+      setError('Paste the full transfer code. File ID alone cannot open this transfer.');
+      stateMachine?.transitionTo(TransferState.INVALID_TOKEN);
+      return;
     }
-  }, []);
-
-  useEffect(() => () => clearWaitTimer(), [clearWaitTimer]);
-
-  // Sync incoming P2P manifest -> fileInfo card
-  useEffect(() => {
-    const m = p2pSession?.manifest;
-    if (!m) return;
-
-    clearWaitTimer();
-    const first = m.files?.[0];
-    setFileInfo({
-      id: activeRoomRef.current || m.transferId,
-      original_name: m.fileCount > 1 ? `${m.fileCount} files (${first?.name || 'transfer'})` : (first?.name || 'file'),
-      original_size: m.totalSize,
-      file_count: m.fileCount,
-      files: m.files,
-      expiresAt: m.expiresAt || null,
-      expires_at: m.expiresAt || null,
-      is_p2p: true,
-      zero_server_storage: true,
-      burn_on_read: true
-    });
-    setIsLoading(false);
-    setNeedsKey(false);
-    setIsExpired(false);
-    stateMachine?.transitionTo(TransferState.DOWNLOAD);
-  }, [p2pSession?.manifest, stateMachine, clearWaitTimer]);
-
-  // Sync P2P progress & completion
-  useEffect(() => {
-    if (p2pSession?.p2pProgress) {
-      setProgress(p2pSession.p2pProgress);
+    try {
+      const proof = await computeAccessProof(activeKey);
+      const data = await api.fileInfo(id, proof);
+      setFileInfo(data);
+      setNeedsKey(false);
+      setIsExpired(false);
+      stateMachine?.transitionTo(TransferState.DOWNLOAD);
+    } catch (err) {
+      const mapped = mapDownloadError(err, err.message || 'Could not reach server. Please check your network connection.');
+      const msg = (err.message || '').toLowerCase();
+      if (err.status === 410 || msg.includes('expired') || msg.includes('gone') || msg.includes('limit') || msg.includes('burn')) {
+        setIsExpired(true);
+        if (msg.includes('burn')) {
+          setIsBurned(true);
+          setExpiredReason('burned');
+        } else if (msg.includes('limit') || msg.includes('maximum') || msg.includes('reached')) {
+          setExpiredReason('limit_reached');
+        } else {
+          setExpiredReason('time_expired');
+        }
+        setExpiredMessage(mapped);
+        stateMachine?.transitionTo(TransferState.EXPIRED);
+      } else {
+        setError(mapped);
+        stateMachine?.transitionTo(TransferState.FAILED);
+      }
     }
-  }, [p2pSession?.p2pProgress]);
-
-  useEffect(() => {
-    if (p2pSession?.p2pState === 'complete') {
-      clearWaitTimer();
-      setIsDecrypting(false);
-      setSuccess(true);
-      setDecryptedFiles(p2pSession.receivedFiles || []);
-      stateMachine?.transitionTo(TransferState.COMPLETE);
-    } else if (p2pSession?.p2pState === 'expired' || p2pSession?.p2pExpired) {
-      clearWaitTimer();
-      setIsLoading(false);
-      setIsDecrypting(false);
-      setIsExpired(true);
-      setExpiredReason('expired');
-      setExpiredMessage(p2pSession?.p2pError || 'This transfer session time limit has expired.');
-      stateMachine?.transitionTo(TransferState.EXPIRED);
-    } else if (p2pSession?.p2pState === 'error' && p2pSession?.p2pError) {
-      clearWaitTimer();
-      setIsLoading(false);
-      setIsDecrypting(false);
-      setError(p2pSession.p2pError);
-      stateMachine?.transitionTo(TransferState.FAILED);
-    }
-  }, [p2pSession?.p2pState, p2pSession?.p2pError, p2pSession?.p2pExpired, p2pSession?.receivedFiles, stateMachine, clearWaitTimer]);
+  }, [stateMachine]);
 
   const searchCode = useCallback(async (codeInput, targetKey = null) => {
     if (searchInFlightRef.current) return;
     const code = (codeInput || '').trim();
     if (!code) return;
 
+    // Parse the input (extracting key if embedded)
     const parsed = parseTransferCode(code);
     const activeKey = targetKey || parsed.key || extractKeyFromUrl();
     setManualKey(activeKey || '');
 
-    clearWaitTimer();
     searchInFlightRef.current = true;
     setIsLoading(true);
     setError(null);
@@ -116,42 +122,29 @@ export function useDownload(stateMachine, p2pSession = null) {
 
     stateMachine?.transitionTo(TransferState.CONNECT);
 
-    try {
-      let derivedId = parsed.fileId;
-      if (activeKey && activeKey.length === 6 && /^\d{6}$/.test(activeKey)) {
+    // Instead of simple synchronous validation, we derive the fileId from the PIN
+    // If the input was a 6-digit code, parsed.fileId == parsed.key == activeKey
+    // If it was a legacy code, parsed.fileId is the raw UUID/hex
+    
+    // We derive the ID to support the 6-digit PIN system securely
+    let derivedId = parsed.fileId;
+    if (activeKey && activeKey.length === 6 && /^\d{6}$/.test(activeKey)) {
         derivedId = await deriveFileId(activeKey);
-      }
-
-      if (!derivedId || !activeKey) {
-        setError('Invalid transfer code. Enter the 6-digit PIN or paste the full share link.');
-        stateMachine?.transitionTo(TransferState.INVALID_TOKEN);
-        setIsLoading(false);
-        searchInFlightRef.current = false;
-        return;
-      }
-
-      activeRoomRef.current = derivedId;
-      if (p2pSession?.startReceiverP2P) {
-        await p2pSession.startReceiverP2P(derivedId, activeKey);
-        waitTimerRef.current = setTimeout(() => {
-          waitTimerRef.current = null;
-          p2pSession?.stopP2P?.();
-          setIsLoading(false);
-          setError('No active sender found for this code. Make sure the sender has clicked Send and kept their browser tab open, then retry.');
-          stateMachine?.transitionTo(TransferState.TIMEOUT);
-        }, 20000);
-      } else {
-        setIsLoading(false);
-      }
-    } catch (err) {
-      clearWaitTimer();
-      setError(err?.message || 'Could not connect to sender peer.');
-      stateMachine?.transitionTo(TransferState.FAILED);
-      setIsLoading(false);
-    } finally {
-      searchInFlightRef.current = false;
     }
-  }, [p2pSession, stateMachine, clearWaitTimer]);
+
+    if (!derivedId) {
+      setError('Invalid transfer code format. Please check and try again.');
+      stateMachine?.transitionTo(TransferState.INVALID_TOKEN);
+      searchInFlightRef.current = false;
+      setIsLoading(false);
+      return;
+    }
+
+    await fetchServerFileInfo(derivedId, activeKey);
+
+    searchInFlightRef.current = false;
+    setIsLoading(false);
+  }, [fetchServerFileInfo, stateMachine]);
 
   const downloadSingleFile = useCallback((file) => {
     if (!file || !file.blob) return;
@@ -167,128 +160,197 @@ export function useDownload(stateMachine, p2pSession = null) {
     }, 1000);
   }, []);
 
-  const downloadAsZip = useCallback(async (filesToZip) => {
+  const downloadAsZip = useCallback((filesToZip) => {
     if (!filesToZip || filesToZip.length === 0) return;
-
-    const chunks = [];
-    const zipper = new Zip((err, data) => {
-      if (!err && data && data.byteLength > 0) {
-        chunks.push(data);
-      }
+    
+    const zipObj = {};
+    filesToZip.forEach(file => {
+      // Use the Uint8Array data directly for fflate
+      zipObj[file.name] = file.data || new Uint8Array(0);
     });
 
-    for (const file of filesToZip) {
-      const entry = new ZipPassThrough(file.name);
-      zipper.add(entry);
-
-      if (file.data) {
-        entry.push(file.data instanceof Uint8Array ? file.data : new Uint8Array(file.data), true);
-      } else if (file.blob && typeof file.blob.stream === 'function') {
-        const reader = file.blob.stream().getReader();
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (value) entry.push(value, false);
-        }
-        entry.push(new Uint8Array(0), true);
-      } else if (file.blob) {
-        entry.push(new Uint8Array(await file.blob.arrayBuffer()), true);
-      } else {
-        entry.push(new Uint8Array(0), true);
+    // level: 0 ensures we just store the files without re-compressing them,
+    // making the zip generation lightning fast on mobile devices.
+    zip(zipObj, { level: 0 }, (err, zippedData) => {
+      if (err) {
+        console.error("Failed to generate ZIP", err);
+        return;
       }
-    }
-    zipper.end();
-
-    const blob = new Blob(chunks, { type: 'application/zip' });
-    const url = window.URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `FileNexa_Bundle_${filesToZip.length}_files.zip`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setTimeout(() => {
-      try { window.URL.revokeObjectURL(url); } catch (_) {}
-    }, 1000);
+      const blob = new Blob([zippedData], { type: 'application/zip' });
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `FileShare_Bundle_${filesToZip.length}_files.zip`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => {
+        try { window.URL.revokeObjectURL(url); } catch (_) {}
+      }, 1000);
+    });
   }, []);
 
   const downloadAllFiles = useCallback(() => {
     if (!decryptedFiles || decryptedFiles.length === 0) return;
-    const blobFiles = decryptedFiles.filter((f) => f.blob || f.data);
-    if (blobFiles.length === 0) return;
-    if (blobFiles.length === 1) {
-      downloadSingleFile(blobFiles[0]);
+    if (decryptedFiles.length === 1) {
+      downloadSingleFile(decryptedFiles[0]);
     } else {
-      downloadAsZip(blobFiles);
+      downloadAsZip(decryptedFiles);
     }
   }, [decryptedFiles, downloadSingleFile, downloadAsZip]);
 
-  const executeDownload = useCallback(async (triggerBrowserSave = true) => {
-    if (!fileInfo || !p2pSession?.acceptP2PTransfer) return;
+  const executeDownload = useCallback(async (triggerBrowserSave = true, onPreviewDataReady = null) => {
+    if (!fileInfo) return;
+
+    const key = manualKey.trim() || extractKeyFromUrl();
+    if (!key) {
+      setNeedsKey(true);
+      setError('Decryption key required. Please paste the decryption key.');
+      return;
+    }
 
     setIsDecrypting(true);
     setError(null);
     stateMachine?.transitionTo(TransferState.TRANSFER);
-    setProgress({ stage: 'downloading', percent: 2 });
+    setProgress({ stage: 'downloading', percent: 8 });
+    const throttle = createProgressThrottle(setProgress);
 
     try {
-      await p2pSession.acceptP2PTransfer({ useDirectDisk: triggerBrowserSave });
+      const proof = await computeAccessProof(key);
+      const { blob, headers } = await api.download(fileInfo.id, {
+        preview: !triggerBrowserSave,
+        proof,
+        onProgress: (received, total) => {
+          throttle.push({ stage: 'downloading', percent: 8 + Math.round((received / total) * 55) });
+        },
+      });
+
+      if (headers) {
+        setFileInfo(prev => prev ? {
+          ...prev,
+          preview_count: headers.previewCount !== undefined ? headers.previewCount : prev.preview_count,
+          previewCount: headers.previewCount !== undefined ? headers.previewCount : prev.previewCount,
+          previews_remaining: headers.previewsRemaining !== null && headers.previewsRemaining !== undefined ? headers.previewsRemaining : prev.previews_remaining,
+          previewsRemaining: headers.previewsRemaining !== null && headers.previewsRemaining !== undefined ? headers.previewsRemaining : prev.previewsRemaining,
+          download_count: headers.downloadCount !== undefined ? headers.downloadCount : prev.download_count,
+          downloadCount: headers.downloadCount !== undefined ? headers.downloadCount : prev.downloadCount,
+          downloads_remaining: headers.downloadsRemaining !== null && headers.downloadsRemaining !== undefined ? headers.downloadsRemaining : prev.downloads_remaining,
+          downloadsRemaining: headers.downloadsRemaining !== null && headers.downloadsRemaining !== undefined ? headers.downloadsRemaining : prev.downloadsRemaining,
+        } : prev);
+      }
+
+      if (headers.isBurn && triggerBrowserSave) {
+        setIsBurned(true);
+      }
+
+      stateMachine?.transitionTo(TransferState.VERIFY);
+      throttle.push({ stage: 'decrypting', percent: 68 });
+
+      // Only attempt stego extraction for actual PNG vault files
+      let encryptedPayloadBlob = blob;
+      if (await isPngBlob(blob)) {
+        try {
+          const extractedBytes = await extractPayloadFromImage(blob);
+          encryptedPayloadBlob = new Blob([extractedBytes]);
+          throttle.push({ stage: 'steganography_extracted', percent: 76 });
+        } catch (_) {}
+      }
+
+      const chunked = isChunkedMarker(fileInfo.checksum);
+      const decryptedData = await decryptFile(
+        encryptedPayloadBlob,
+        key,
+        headers.iv || fileInfo.iv,
+        headers.salt || fileInfo.salt,
+        (p) => {
+          const basePercent = p.stage === 'complete' ? 100 : 76 + Math.round(p.percent * 0.24);
+          throttle.push({ stage: p.stage, percent: basePercent });
+        },
+        chunked,
+        fileInfo.compressed !== false,
+        headers.wrappedKey || fileInfo.wrapped_key || '',
+        headers.wrapIV || fileInfo.wrap_iv || ''
+      );
+      throttle.flush();
+
+      // Unpack files (handles single file or multi-file bundle)
+      const unpacked = unpackFiles(decryptedData, fileInfo.original_name, fileInfo.mime_type);
+      setDecryptedFiles(unpacked.files);
+
+      if (!triggerBrowserSave && onPreviewDataReady) {
+        stateMachine?.transitionTo(TransferState.PREVIEW);
+        onPreviewDataReady(unpacked.files[0], unpacked);
+      } else if (triggerBrowserSave) {
+        stateMachine?.transitionTo(TransferState.COMPLETE);
+        // Trigger browser save. If it's a bundle, zip it so mobile doesn't block it.
+        if (unpacked.files.length === 1) {
+          downloadSingleFile(unpacked.files[0]);
+        } else {
+          downloadAsZip(unpacked.files);
+        }
+
+        // Also save primary URL for download card
+        const primaryBlob = unpacked.files[0].blob;
+        const primaryUrl = window.URL.createObjectURL(primaryBlob);
+        setDecryptedBlobUrl(primaryUrl);
+        setSuccess(true);
+      }
+
+      setProgress({ stage: 'complete', percent: 100 });
     } catch (err) {
+      const msg = (err.message || '').toLowerCase();
+      if (!triggerBrowserSave && (msg.includes('preview') || msg.includes('preview limit'))) {
+        // Only preview limit reached — Step 2: Download is still preserved!
+        setFileInfo(prev => prev ? { ...prev, previews_remaining: 0, previewsRemaining: 0, preview_count: 2, previewCount: 2 } : prev);
+        setError('Maximum 2 in-memory previews used. Please proceed to Step 2: Save & Download to save the file to disk.');
+        stateMachine?.transitionTo(TransferState.DOWNLOAD);
+      } else if (err.status === 410 || msg.includes('expired') || msg.includes('gone') || msg.includes('limit') || msg.includes('burn')) {
+        setIsExpired(true);
+        if (msg.includes('burn')) {
+          setIsBurned(true);
+          setExpiredReason('burned');
+        } else if (msg.includes('limit') || msg.includes('maximum') || msg.includes('reached')) {
+          setExpiredReason('limit_reached');
+        } else {
+          setExpiredReason('time_expired');
+        }
+        setExpiredMessage(mapDownloadError(err, 'This file is no longer available.'));
+        stateMachine?.transitionTo(TransferState.EXPIRED);
+      } else if (!isBurned) {
+        setError(mapDownloadError(err, 'Download failed. Please check the code and retry.'));
+        stateMachine?.transitionTo(TransferState.FAILED);
+      }
+      setProgress(null);
+    } finally {
       setIsDecrypting(false);
-      setError(err?.message || 'Failed to start P2P transfer.');
-      stateMachine?.transitionTo(TransferState.FAILED);
+      throttle.dispose();
     }
-  }, [fileInfo, p2pSession, stateMachine]);
-
-  const revokeDecryptedUrl = useCallback(() => {
-    if (decryptedBlobUrl) {
-      try { window.URL.revokeObjectURL(decryptedBlobUrl); } catch (_) {}
-      setDecryptedBlobUrl(null);
-    }
-  }, [decryptedBlobUrl]);
-
-  const cancelDownload = useCallback(() => {
-    clearWaitTimer();
-    p2pSession?.stopP2P?.();
-    setIsLoading(false);
-    setIsDecrypting(false);
-    setProgress(null);
-    setFileInfo(null);
-    setError('Transfer cancelled.');
-    stateMachine?.transitionTo(TransferState.CANCELLED);
-  }, [clearWaitTimer, p2pSession, stateMachine]);
-
-  const expireTransfer = useCallback((message = 'This transfer link time limit has expired.') => {
-    clearWaitTimer();
-    p2pSession?.stopP2P?.();
-    setIsLoading(false);
-    setIsDecrypting(false);
-    setProgress(null);
-    setFileInfo(null);
-    setIsExpired(true);
-    setExpiredReason('expired');
-    setExpiredMessage(message);
-    stateMachine?.transitionTo(TransferState.EXPIRED);
-  }, [clearWaitTimer, p2pSession, stateMachine]);
+  }, [fileInfo, manualKey, isBurned, stateMachine, downloadSingleFile, downloadAsZip]);
 
   const resetDownloadState = useCallback(() => {
-    clearWaitTimer();
-    p2pSession?.stopP2P?.();
     revokeDecryptedUrl();
     setFileInfo(null);
-    setIsLoading(false);
-    setIsDecrypting(false);
-    setProgress(null);
     setError(null);
     setSuccess(false);
     setIsBurned(false);
     setIsExpired(false);
+    setExpiredReason('expired');
+    setExpiredMessage('');
+    setProgress(null);
     setManualKey('');
     setNeedsKey(false);
     setDecryptedFiles([]);
-    activeRoomRef.current = null;
-    stateMachine?.transitionTo(TransferState.IDLE);
-  }, [clearWaitTimer, p2pSession, revokeDecryptedUrl, stateMachine]);
+  }, []);
+
+  /** Revoke the object URL of a decrypted file (frees browser memory). */
+  const revokeDecryptedUrl = useCallback(() => {
+    setDecryptedBlobUrl((current) => {
+      if (current) {
+        try { window.URL.revokeObjectURL(current); } catch (_) {}
+      }
+      return null;
+    });
+  }, []);
 
   return {
     fileInfo,
@@ -308,8 +370,6 @@ export function useDownload(stateMachine, p2pSession = null) {
     setManualKey,
     searchCode,
     executeDownload,
-    cancelDownload,
-    expireTransfer,
     downloadSingleFile,
     downloadAllFiles,
     resetDownloadState,

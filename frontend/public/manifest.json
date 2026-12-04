@@ -1,7 +1,7 @@
 {
-  "name": "FileNexa — Zero Storage P2P Transfer",
-  "short_name": "FileNexa",
-  "description": "Zero-storage, unlimited-size end-to-end encrypted P2P file sharing directly in your browser.",
+  "name": "FileShare — Private File Transfer",
+  "short_name": "FileShare",
+  "description": "Zero-knowledge end-to-end encrypted file sharing directly in your browser.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#FFFFFF",
@@ -9,9 +9,9 @@
   "orientation": "portrait-primary",
   "icons": [
     {
-      "src": "/icons.png",
+      "src": "/icon.svg",
       "sizes": "192x192 512x512",
-      "type": "image/png",
+      "type": "image/svg+xml",
       "purpose": "any maskable"
     }
   ]

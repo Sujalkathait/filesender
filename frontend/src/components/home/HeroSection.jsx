@@ -1,25 +1,24 @@
 import React, { memo } from 'react';
 import { Link } from 'react-router-dom';
-import { Upload, Download, ArrowRight, ShieldCheck, Infinity as InfinityIcon, CloudOff } from 'lucide-react';
-import { Badge } from '../ui/badge';
+import { Upload, Download, ArrowRight, ShieldCheck } from 'lucide-react';
 
 /**
  * Hero Section Component
- * Minimalist Modern SaaS-level hero highlighting Zero Server Storage & Unlimited P2P streaming.
+ * Primary Responsibility: Simple, production-grade landing hero with 2 primary actions.
  */
 export const HeroSection = memo(function HeroSection() {
   return (
     <section className="hero" aria-label="Hero">
       <div className="hero-badge-container">
         <div className="hero-pill">
-          <ShieldCheck size={14} /> Zero Storage &bull; Unlimited Size &bull; No Time Limit
+          <ShieldCheck size={14} /> Zero-Knowledge &bull; AES-256-GCM
         </div>
       </div>
       <h1 className="hero-title">
-        FileNexa. Zero Storage.
+        Send Files Safely.
       </h1>
       <p className="hero-subtitle">
-        Direct peer-to-peer AES-256-GCM file streaming in your browser. Zero server storage, no size limits, no time limits.
+        Secure file sharing with simple, browser-based encryption.
       </p>
 
       <div className="cta-buttons">
@@ -30,21 +29,7 @@ export const HeroSection = memo(function HeroSection() {
           <Download size={18} /> Receive Files
         </Link>
       </div>
-
-      <div className="mt-8 flex flex-wrap items-center justify-center gap-2.5" aria-label="Key capabilities">
-        <Badge variant="secondary">
-          <CloudOff size={13} className="text-[var(--accent)]" />
-          Zero Server Storage
-        </Badge>
-        <Badge variant="secondary">
-          <InfinityIcon size={13} className="text-[var(--accent)]" />
-          No File Size Limit
-        </Badge>
-        <Badge variant="secondary">
-          <ShieldCheck size={13} className="text-[var(--success)]" />
-          E2E WebRTC + 6-Digit PIN
-        </Badge>
-      </div>
     </section>
   );
 });
+

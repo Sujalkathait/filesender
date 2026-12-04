@@ -1,16 +1,23 @@
 import React, { useState, useEffect } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import {
-  CheckCircle2, Copy, Trash2, Plus, Radio, Key,
-  ShieldCheck, Eye, FileText, Check, QrCode, Clock
+  CheckCircle2, Copy, Trash2, Plus, Flame, Key, Clock,
+  ShieldCheck, Eye, FileText, Check, Shield, QrCode, Maximize2
 } from 'lucide-react';
 import { formatBytes } from '../../utils/format';
+import { copyToClipboard } from '../../utils/clipboard';
 import { FileCategoryIcon } from '../common/FileCategoryIcon';
 import { QRCodeModal } from './QRCodeModal';
 
 /**
  * ShareResultCard Component
- * Active Sender Dashboard Card rendered after P2P room initialization.
+ * Primary Responsibility: Active Sender Dashboard Card rendered after successful upload.
+ * Displays clean, organized telemetry boxes focused on the 6-Digit OTP Transfer Code:
+ * 1. File Details & In-Browser Preview
+ * 2. 6-Digit Transfer Code (Copy)
+ * 3. Expiry Countdown (Live animated timer)
+ * 4. Transfer Security & Zero-Knowledge Verification
+ * Note: Users never see download counts, download history, or internal transfer statistics.
  */
 export function ShareResultCard({
   result,
@@ -23,112 +30,75 @@ export function ShareResultCard({
   onPreviewFile,
   p2pState = 'idle'
 }) {
+  const [now, setNow] = useState(Date.now());
   const [showQRModal, setShowQRModal] = useState(false);
-  const [now, setNow] = useState(() => Date.now());
-
-  const expiresAtMs = result?.expiresAt ? new Date(result.expiresAt).getTime() : 0;
 
   useEffect(() => {
-    if (!expiresAtMs) return undefined;
-    const id = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, [expiresAtMs]);
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
 
   if (!result) return null;
 
-  const isTimed = expiresAtMs > 0;
-  const remainingSec = isTimed ? Math.max(0, Math.floor((expiresAtMs - now) / 1000)) : 0;
-  const isTimeExpired = (isTimed && remainingSec <= 0) || p2pState === 'expired';
-  const formatCountdown = (totalSec) => {
-    const hrs = Math.floor(totalSec / 3600);
-    const mins = Math.floor((totalSec % 3600) / 60);
-    const secs = totalSec % 60;
-    if (hrs > 0) return `${hrs}h ${String(mins).padStart(2, '0')}m ${String(secs).padStart(2, '0')}s`;
-    return `${mins}m ${String(secs).padStart(2, '0')}s`;
-  };
+  const isBurn = Boolean(result.burnOnRead ?? result.burn_on_read) || result.maxDownloads === 1;
+  const expiresAtVal = result.expiresAt || result.expires_at;
+  const createdAtVal = result.createdAt || result.created_at;
+  const expiresTimestamp = expiresAtVal ? new Date(expiresAtVal).getTime() : 0;
+  const createdTimestamp = createdAtVal ? new Date(createdAtVal).getTime() : 0;
+  const remainingMillis = Math.max(0, expiresTimestamp - now);
+  const totalSeconds = Math.floor(remainingMillis / 1000);
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  const isExpired = remainingMillis <= 0;
 
-  const isError = p2pState === 'error' || isTimeExpired;
-  const isComplete = p2pState === 'complete';
-  const isStreaming = p2pState === 'transferring';
-  const isConnected = p2pState === 'connected';
+  const initialDuration = Math.max(
+    15,
+    expiresTimestamp && createdTimestamp && expiresTimestamp > createdTimestamp
+      ? Math.round((expiresTimestamp - createdTimestamp) / 1000)
+      : (Number(result.expiry_seconds) || Number(result.expiryHours) || 60)
+  );
 
-  const stateBadgeClass = isError
-    ? 'badge-amber'
-    : isComplete || isConnected
-    ? 'badge-emerald'
-    : 'badge-primary';
 
-  const stateBadgeLabel = isTimeExpired
-    ? 'Expired'
-    : isError
-    ? 'Error'
-    : isComplete
-    ? 'Complete'
-    : isStreaming
-    ? 'Streaming'
-    : isConnected
-    ? 'Connected'
-    : 'Waiting';
-
-  const stateHintText = isTimeExpired
-    ? 'Time limit expired — room closed automatically'
-    : isError
-    ? 'Connection error — retry or start a new transfer'
-    : isComplete
-    ? 'Transfer completed directly to recipient'
-    : isStreaming
-    ? 'Streaming encrypted chunks directly to peer'
-    : isConnected
-    ? 'Peer connected and ready'
-    : 'Active & Waiting for Recipient';
 
   return (
     <div className="upload-result sender-dashboard animate-in" role="region" aria-label="Sender Transfer Dashboard">
-      {/* Status Banner */}
+      {/* Success Banner */}
       <div className="result-header-banner">
         <div className="result-success-icon-wrap">
           <CheckCircle2 size={28} className="result-success-icon" />
         </div>
         <div className="result-header-text">
-          <h3 className="result-title">
-            {isError
-              ? 'P2P Connection Interrupted'
-              : isComplete
-              ? 'P2P Transfer Complete!'
-              : isStreaming
-              ? 'Streaming Directly to Peer...'
-              : isConnected
-              ? 'Peer Connected — Ready to Stream'
-              : 'Ready for Direct P2P Transfer!'}
-          </h3>
+          <h3 className="result-title">Encrypted &amp; Ready to Share!</h3>
           <p className="result-subtitle">
-            Zero server storage — keep this tab open while your receiver enters the 6-digit code below.
+            Your file was encrypted in your browser with zero server keys. Share the 6-digit code below to transfer.
           </p>
         </div>
       </div>
 
-      {/* Zero Server Storage Banner */}
-      <div className="burn-banner">
-        <Radio size={20} className="burn-icon" />
-        <div>
-          <strong className="burn-title">Zero Server Storage • Direct P2P Stream</strong>
-          <span className="burn-copy">
-            Files stream directly from your device to the receiver with AES-256-GCM encryption.
-          </span>
+      {/* Burn After Read Alert */}
+      {isBurn && (
+        <div className="burn-banner">
+          <Flame size={20} className="burn-icon" />
+          <div>
+            <strong className="burn-title">Burn After Read Active</strong>
+            <span className="burn-copy">
+              Permanently self-destructs and unlinks from server disk immediately once downloaded.
+            </span>
+          </div>
         </div>
-      </div>
+      )}
 
-      {/* Sender Cards */}
+      {/* ── ORGANIZED SENDER TELEMETRY BOXES (4 CLEAN CARDS) ── */}
       <div className="sender-dashboard-grid-7 sender-dashboard-grid-4">
-        {/* File Details & Preview */}
+        {/* BOX 1: FILE DETAILS & PREVIEW */}
         <div className="dashboard-box box-file-preview">
           <div className="dashboard-box-header">
             <div className="box-header-title">
               <FileText size={16} className="box-header-icon" />
-              <span>File Details</span>
+              <span>1. File Details</span>
             </div>
             <span className="badge badge-slate">
-              {result.fileCount > 1 ? `${result.fileCount} Files` : 'Single File'}
+              {result.fileCount > 1 ? `${result.fileCount} Files Bundle` : 'Single File'}
             </span>
           </div>
           <div className="box-preview-content">
@@ -156,12 +126,12 @@ export function ShareResultCard({
           )}
         </div>
 
-        {/* 6-Digit Transfer Code & QR */}
+        {/* BOX 2: 10-DIGIT TRANSFER CODE & SENDER QR */}
         <div className="dashboard-box box-transfer-code">
           <div className="dashboard-box-header">
             <div className="box-header-title">
               <Key size={16} className="box-header-icon" />
-              <span>Transfer Code &amp; QR</span>
+              <span>2. Transfer Code &amp; QR</span>
             </div>
             <span className="badge badge-emerald">6 Digits</span>
           </div>
@@ -169,6 +139,7 @@ export function ShareResultCard({
             <span className="dashboard-code-text">{result.transferCode}</span>
           </div>
 
+          {/* Sender QR Code Display */}
           <div
             className="sender-qr-inline-card"
             style={{
@@ -184,18 +155,15 @@ export function ShareResultCard({
               position: 'relative'
             }}
           >
-            <button
-              type="button"
+            <div
               style={{
                 padding: '8px',
                 background: '#ffffff',
                 borderRadius: '8px',
-                border: 'none',
                 boxShadow: '0 2px 8px rgba(0,0,0,0.06)',
                 cursor: 'pointer'
               }}
               onClick={() => setShowQRModal(true)}
-              aria-label="Expand QR Code"
               title="Click to expand QR Code"
             >
               <QRCodeSVG
@@ -212,7 +180,7 @@ export function ShareResultCard({
                 level="H"
                 includeMargin={false}
               />
-            </button>
+            </div>
             <button
               type="button"
               className="btn btn-ghost btn-xs"
@@ -248,56 +216,45 @@ export function ShareResultCard({
           </span>
         </div>
 
-        {/* Live P2P Connection Status */}
+        {/* BOX 3: EXPIRY COUNTDOWN */}
         <div className="dashboard-box box-expiry-time">
           <div className="dashboard-box-header">
             <div className="box-header-title">
-              <Radio size={16} className="box-header-icon" />
-              <span>Peer Connection</span>
+              <Clock size={16} className="box-header-icon" />
+              <span>3. Expiry Countdown</span>
             </div>
-            <span className={`badge ${stateBadgeClass}`}>
-              {stateBadgeLabel}
+            <span className={`badge ${totalSeconds < 15 ? 'badge-amber' : 'badge-primary'}`}>
+              {isExpired ? 'Expired' : totalSeconds >= 60 ? `${minutes}m ${seconds > 0 ? `${seconds}s ` : ''}Left` : `${totalSeconds}s Left`}
             </span>
           </div>
           <div className="dashboard-metric-hero">
-            {isTimed ? (
-              <Clock size={20} className={isTimeExpired ? 'text-warning' : 'text-primary'} />
-            ) : (
-              <Radio size={20} className={isComplete || isConnected ? 'text-success' : 'text-primary'} />
-            )}
-            <span className="hero-val">
-              {isTimeExpired
-                ? 'Expired'
-                : isTimed
-                ? formatCountdown(remainingSec)
-                : isError
-                ? 'Disconnected'
-                : isComplete
-                ? 'Delivered'
-                : isStreaming
-                ? 'Live Stream'
-                : isConnected
-                ? 'Peer Ready'
-                : 'No Time Limit'}
+            <Clock size={20} className={totalSeconds < 15 ? 'text-warning' : 'text-primary'} />
+            <span className={`hero-val ${totalSeconds < 15 ? 'text-warning' : ''}`}>
+              {isExpired ? '00:00' : `${minutes > 0 ? `${minutes}m ` : ''}${seconds < 10 ? '0' : ''}${seconds}s`}
             </span>
           </div>
           <p className="dashboard-metric-subtext">
-            {isTimeExpired
-              ? 'The link time limit elapsed. Start a new transfer to share again.'
-              : isComplete
-              ? 'All bytes delivered directly to receiver.'
-              : isTimed
-              ? 'P2P room closes automatically when countdown reaches zero.'
-              : 'Session stays open as long as this tab remains open.'}
+            {isExpired
+              ? 'File expired & automatically erased from server.'
+              : 'Auto-destructs strictly when countdown reaches zero.'}
           </p>
+          <div className="dashboard-progress-track">
+            <div
+              className="dashboard-progress-fill"
+              style={{
+                width: `${Math.max(0, Math.min(100, (totalSeconds / initialDuration) * 100))}%`,
+                backgroundColor: totalSeconds < 15 ? 'var(--warning-fg)' : 'var(--accent)'
+              }}
+            />
+          </div>
         </div>
 
-        {/* Transfer Status & Zero-Knowledge Security */}
+        {/* BOX 4: TRANSFER STATUS & ZERO-KNOWLEDGE SECURITY */}
         <div className="dashboard-box box-transfer-status">
           <div className="dashboard-box-header">
             <div className="box-header-title">
               <ShieldCheck size={16} className="box-header-icon" />
-              <span>Security &amp; Privacy</span>
+              <span>4. Security &amp; Privacy</span>
             </div>
             <span className="badge badge-emerald">Protected</span>
           </div>
@@ -312,11 +269,11 @@ export function ShareResultCard({
             </div>
             <div className="status-item-row">
               <Check size={14} className="text-success" />
-              <span>Zero server storage</span>
+              <span>Self-destructs on download</span>
             </div>
           </div>
           <span className="dashboard-box-hint">
-            State: {stateHintText}
+            State: {isExpired ? 'Expired' : 'Active & Ready for Recipient'}
           </span>
         </div>
       </div>
@@ -328,10 +285,10 @@ export function ShareResultCard({
           onClick={onCancel}
           disabled={isCancelling}
           className="btn btn-danger btn-md"
-          title="Close P2P transfer session"
+          title="Permanently remove file from server immediately"
         >
           <Trash2 size={16} />
-          {isCancelling ? 'Closing...' : 'Close Transfer Session'}
+          {isCancelling ? 'Deleting...' : 'Cancel & Purge File Now'}
         </button>
 
         <button

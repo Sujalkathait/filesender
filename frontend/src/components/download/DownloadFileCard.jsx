@@ -1,15 +1,19 @@
 import React, { useState, useEffect } from 'react';
 import {
-  Flame, Radio, Key, Eye, ShieldCheck, Clock, Shield, Download, Archive
+  FileText, Flame, Radio, Key, Loader2, Eye, Lock,
+  ShieldCheck, Clock, CheckCircle2, Shield, Info, Download, Archive
 } from 'lucide-react';
 import { formatBytes } from '../../utils/format';
+import { MeasurableProgressBar } from '../FeedbackStates';
 import { FileCategoryIcon } from '../common/FileCategoryIcon';
+import { Button } from '../ui/button';
 import { Spinner } from '../ui/spinner';
+import { Progress } from '../ui/progress';
 
 /**
  * DownloadFileCard Component
  * Primary Responsibility: Render receiver file verification overview, metadata telemetry,
- * security policy, and download/receive triggers.
+ * download limit policy, zero-knowledge reassurance, and download triggers.
  */
 export function DownloadFileCard({
   fileInfo,
@@ -23,32 +27,15 @@ export function DownloadFileCard({
   isDecrypting,
   statusMessage,
   onExecuteDownload,
-  onCancelDownload,
   onPreviewReady,
   onExpire
 }) {
   const [now, setNow] = useState(Date.now());
 
-  const isP2P = Boolean(fileInfo?.is_p2p || fileInfo?.zero_server_storage);
-  const expiresAtVal = fileInfo?.expiresAt || fileInfo?.expires_at;
-  const expiresTimestamp = expiresAtVal ? new Date(expiresAtVal).getTime() : 0;
-  const remainingMillis = expiresTimestamp > 0 ? Math.max(0, expiresTimestamp - now) : 0;
-  const totalSeconds = Math.floor(remainingMillis / 1000);
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  const isExpired = expiresTimestamp > 0 && remainingMillis <= 0;
-
   useEffect(() => {
-    if (!expiresTimestamp) return undefined;
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, [expiresTimestamp]);
-
-  useEffect(() => {
-    if (isExpired && onExpire) {
-      onExpire();
-    }
-  }, [isExpired, onExpire]);
+  }, []);
 
   if (!fileInfo) return null;
 
@@ -73,6 +60,20 @@ export function DownloadFileCard({
         ? fileInfo.downloadsRemaining
         : Math.max(0, maxDownloads - downloadCount));
   const isDownExhausted = downloadsRemaining <= 0;
+
+  const expiresAtVal = fileInfo.expiresAt || fileInfo.expires_at;
+  const expiresTimestamp = expiresAtVal ? new Date(expiresAtVal).getTime() : 0;
+  const remainingMillis = Math.max(0, expiresTimestamp - now);
+  const totalSeconds = Math.floor(remainingMillis / 1000);
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  const isExpired = remainingMillis <= 0;
+
+  useEffect(() => {
+    if (isExpired && onExpire) {
+      onExpire();
+    }
+  }, [isExpired, onExpire]);
 
   return (
     <div className="file-info animate-in" role="region" aria-label="Transfer Verification & Details">
@@ -104,13 +105,9 @@ export function DownloadFileCard({
           </span>
         </div>
         <div className="telemetry-card">
-          <span className="telemetry-label">{expiresTimestamp > 0 ? 'Time Remaining' : 'Storage'}</span>
-          <span className={`telemetry-val ${expiresTimestamp > 0 ? (totalSeconds < 15 ? 'text-warning' : 'text-primary') : 'text-success'}`}>
-            {expiresTimestamp > 0 ? (
-              <><Clock size={13} /> {isExpired ? 'Expired' : `${minutes}m ${seconds < 10 ? '0' : ''}${seconds}s`}</>
-            ) : (
-              <><ShieldCheck size={13} /> Zero Server</>
-            )}
+          <span className="telemetry-label">Time Remaining</span>
+          <span className={`telemetry-val ${totalSeconds < 15 ? 'text-warning' : 'text-primary'}`}>
+            <Clock size={13} /> {isExpired ? 'Expired' : `${minutes}m ${seconds < 10 ? '0' : ''}${seconds}s`}
           </span>
         </div>
         <div className="telemetry-card">
@@ -135,26 +132,22 @@ export function DownloadFileCard({
       )}
 
       {/* Burn After Read Alert */}
-      {(isBurn || isP2P) && !isBurned && (
+      {isBurn && !isBurned && (
         <div className="burn-banner">
           <Flame size={20} className="burn-icon" />
           <div>
-            <strong className="burn-title">
-              {isP2P ? 'Direct P2P • Zero Server Storage' : 'Burn After Read Active'}
-            </strong>
+            <strong className="burn-title">Burn After Read Active</strong>
             <span className="burn-copy">
-              {isP2P
-                ? 'Streaming directly from the sender’s browser with AES-256-GCM encryption. Click Receive & Save to stream directly to disk.'
-                : 'This file permanently self-destructs from the server immediately after your download finishes.'}
+              This file permanently self-destructs from the server immediately after your download finishes.
             </span>
           </div>
         </div>
       )}
 
-      {p2pStatus && (p2pState === 'waiting' || p2pState === 'connected' || p2pState === 'manifest_ready') && (
+      {p2pStatus && (p2pState === 'waiting' || p2pState === 'connected') && (
         <div className="status-message info" style={{ marginBottom: 16 }}>
           <Radio size={16} />
-          <span>{p2pStatus}</span>
+          <span>{p2pStatus} REST download below still works.</span>
         </div>
       )}
 
@@ -183,23 +176,13 @@ export function DownloadFileCard({
             <div className="download-progress-left">
               <Spinner size={20} className="download-progress-spinner" />
               <div className="download-progress-info">
-                <span className="download-progress-title">
-                  {statusMessage || 'Receiving & decrypting...'}
-                </span>
+                <span className="download-progress-title">Downloading...</span>
                 <span className="download-progress-bytes">
                   {formatBytes(progress.transferredBytes || 0)} / {formatBytes(progress.totalBytes || fileInfo.original_size)}
                 </span>
               </div>
             </div>
-            {onCancelDownload && (
-              <button
-                type="button"
-                className="download-progress-cancel-btn"
-                onClick={onCancelDownload}
-              >
-                Cancel
-              </button>
-            )}
+            <button type="button" className="download-progress-cancel-btn">Cancel</button>
           </div>
           <div className="download-progress-track">
             <div 
@@ -210,30 +193,7 @@ export function DownloadFileCard({
         </div>
       )}
 
-      {!isBurned && isP2P && (
-        <div className="two-step-download-section" style={{ marginTop: 20 }}>
-          <button
-            type="button"
-            className="btn btn-primary btn-lg full-width"
-            onClick={() => onExecuteDownload(true)}
-            disabled={isDecrypting}
-            aria-busy={isDecrypting}
-            aria-label="Receive and save file to disk"
-          >
-            {isDecrypting ? (
-              <>
-                <Spinner size={18} className="mr-2" /> Receiving &amp; Decrypting...
-              </>
-            ) : (
-              <>
-                <Download size={18} className="mr-2" /> Receive &amp; Save to Disk
-              </>
-            )}
-          </button>
-        </div>
-      )}
-
-      {!isBurned && !isP2P && (
+      {!isBurned && (
         <div className="two-step-download-section" style={{ marginTop: 20 }}>
           <div style={{
             fontSize: '0.75rem',

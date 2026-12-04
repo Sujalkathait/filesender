@@ -47,16 +47,16 @@ async function runTests() {
     { name: 'big.iso', size: 1024 * 1024 * 1024 * 1.5 } // 1.5 GB
   ];
   const v2 = validateFiles(oversizedFiles, 0);
-  check('over 1 GB accepted (unlimited P2P)', v2.valid === true);
+  check('over 1 GB rejected', v2.valid === false && v2.error.includes('exceeds'));
 
-  // Unlimited file count tests
+  // 20-file limit tests
   const files20 = Array.from({ length: 20 }, (_, i) => ({ name: `f${i}.txt`, size: 1024 }));
   const v20 = validateFiles(files20);
   check('20 files selection passes', v20.valid === true);
 
   const files21 = Array.from({ length: 21 }, (_, i) => ({ name: `f${i}.txt`, size: 1024 }));
   const v21 = validateFiles(files21);
-  check('21 files selection passes (unlimited count)', v21.valid === true);
+  check('21 files selection rejected (>20 files)', v21.valid === false && v21.error.includes('Maximum of 20 files'));
 
   // Smart Transfer Optimization Tiers (0 to 1 GB)
   check('tier: empty', getFileSizeTier(0).tier === 'empty');

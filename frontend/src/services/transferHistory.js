@@ -58,7 +58,6 @@ export function saveTransferToHistory(transfer) {
       createdAt,
       expiresAt,
       burnOnRead: Boolean(transfer.burnOnRead ?? transfer.burn_on_read),
-      isP2P: Boolean(transfer.isP2P),
       ownerToken: transfer.ownerToken || transfer.owner_token || null,
       status: transfer.status || 'active', // 'active' | 'cancelled' | 'expired' | 'completed'
     };

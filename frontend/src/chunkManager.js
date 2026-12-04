@@ -227,9 +227,7 @@ export class StreamBatchSender {
       this.currentChunkIndex = Math.min((b + 1) * this.plan.chunksPerBatch, this.plan.totalChunks);
 
       const bytesProcessed = Math.min((b + 1) * this.plan.batchSize, this.file.size);
-      const percent = this.file.size > 0
-        ? Math.min(100, Math.round((bytesProcessed / this.file.size) * 100))
-        : 100;
+      const percent = Math.min(100, Math.round((bytesProcessed / this.file.size) * 100));
 
       this.onProgress?.({
         percent,
@@ -280,16 +278,6 @@ export class StreamBatchReceiver {
     this.isCancelled = true;
     this.closeDiskStream();
     this.onStatus?.('Receiver cancelled transfer.');
-  }
-
-  /**
-   * Attach an already-opened writable stream (e.g. from showDirectoryPicker for multi-file delivery).
-   */
-  setWritableStream(writableStream) {
-    if (writableStream) {
-      this.writableStream = writableStream;
-      this.hasDirectDiskWrite = true;
-    }
   }
 
   /**
@@ -353,10 +341,8 @@ export class StreamBatchReceiver {
     this.bytesWritten += decryptedBatch.byteLength;
 
     // Update Progress
-    const totalBytes = this.fileMeta.size ?? this.fileMeta.original_size ?? (this.plan.totalBatches * this.plan.batchSize);
-    const percent = totalBytes > 0
-      ? Math.min(100, Math.round((this.bytesWritten / totalBytes) * 100))
-      : 100;
+    const totalBytes = this.fileMeta.size || this.fileMeta.original_size || (this.plan.totalBatches * this.plan.batchSize);
+    const percent = Math.min(100, Math.round((this.bytesWritten / totalBytes) * 100));
 
     this.onProgress?.({
       percent,
@@ -419,10 +405,8 @@ export class StreamBatchReceiver {
     this.receivedChunksBitmask.add(chunkIndex);
     this.bytesWritten += decryptedChunk.byteLength;
 
-    const totalBytes = this.fileMeta.size ?? this.fileMeta.original_size ?? (totalChunks * (this.plan.chunkSize || CHUNK_SIZE));
-    const percent = totalBytes > 0
-      ? Math.min(100, Math.round((this.bytesWritten / totalBytes) * 100))
-      : 100;
+    const totalBytes = this.fileMeta.size || this.fileMeta.original_size || (totalChunks * (this.plan.chunkSize || CHUNK_SIZE));
+    const percent = Math.min(100, Math.round((this.bytesWritten / totalBytes) * 100));
 
     this.onProgress?.({
       percent,

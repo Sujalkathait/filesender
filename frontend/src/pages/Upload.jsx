@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Upload, ArrowLeft, Lock, Trash2, ShieldCheck, Flame, Radio } from 'lucide-react';
+import { Upload, ArrowLeft, Lock, Trash2, History, ShieldCheck, Flame, Radio } from 'lucide-react';
 import { copyToClipboard } from '../crypto';
 import { TransferStateMachine, TransferState } from '../stateMachine';
 import { detectFileType } from '../utils/fileType';
@@ -21,7 +21,9 @@ import { FeatureGuideModal } from '../components/upload/FeatureGuideModal';
 import { ShareResultCard } from '../components/upload/ShareResultCard';
 import { SenderHistoryDashboard } from '../components/upload/SenderHistoryDashboard';
 import { QRCodeModal } from '../components/upload/QRCodeModal';
+import { Button } from '../components/ui/button';
 import { Spinner } from '../components/ui/spinner';
+import { EncryptedText } from '../components/ui/encrypted-text';
 
 /**
  * Upload Page Orchestrator Component
@@ -30,16 +32,24 @@ import { Spinner } from '../components/ui/spinner';
 function UploadPage() {
   const navigate = useNavigate();
   const [stateMachine] = useState(() => new TransferStateMachine(TransferState.IDLE));
+  const [currentState, setCurrentState] = useState(TransferState.IDLE);
   const [statusMessage, setStatusMessage] = useState('Ready');
   const [copied, setCopied] = useState(false);
-  const [ttlSeconds, setTtlSeconds] = useState(0);
 
   // Advanced Details & Custom Settings state
   const [showAdvancedDetails, setShowAdvancedDetails] = useState(false);
   const [showCustomOverride, setShowCustomOverride] = useState(false);
 
-  // Modals
+  // Pre-Transfer Confirmation Modal State
   const [showConfirmModal, setShowConfirmModal] = useState(false);
+  const [isTransferring, setIsTransferring] = useState(false);
+
+  // Vault Options
+  const [useSteganography, setUseSteganography] = useState(false);
+  const burnOnRead = true; // Always enabled — permanent self-destruct after max downloads
+  const maxDownloads = 10;  // Step 2 allows up to 10 saves before automatic permanent deletion
+  const [expiryHours, setExpiryHours] = useState(1200); // Default: 20 minutes (1200 seconds)
+  const [useP2P, setUseP2P] = useState(false);
   const [showGuideModal, setShowGuideModal] = useState(false);
   const [qrModalItem, setQrModalItem] = useState(null);
 
@@ -80,32 +90,37 @@ function UploadPage() {
     handleDrop
   } = useFileUpload(stateMachine);
 
-  const p2pSession = useP2PSession();
-  const { p2pState, stopP2P } = p2pSession;
-  const isTransferring = p2pState === 'transferring';
-
   const {
     progress,
     result,
     shareUrl,
+    stegoSkipped,
+    refreshCount,
+    isRefreshingToken,
+    refreshLimitReached,
     error: sendError,
     sendFiles,
+    refreshQRToken,
     cancelTransfer,
     resetSendState
-  } = useEncryptAndSend(stateMachine, p2pSession);
+  } = useEncryptAndSend(stateMachine);
+
+  const { p2pStatus, p2pState, startP2P, stopP2P } = useP2PSession();
 
   const error = fileError || sendError;
   const supportsMultiple = typeof document !== 'undefined' && 'multiple' in document.createElement('input');
 
   useEffect(() => {
-    stateMachine.onStateChange = ({ userMessage }) => {
+    stateMachine.onStateChange = ({ currentState: nextState, userMessage }) => {
+      setCurrentState(nextState);
       setStatusMessage(userMessage);
     };
   }, [stateMachine]);
 
   useEffect(() => {
+    if (result && useP2P && result.fileId) startP2P(result.fileId, 'sender');
     return () => stopP2P();
-  }, [stopP2P]);
+  }, [result, useP2P, startP2P, stopP2P]);
 
   const handleFileSelect = (e) => {
     const selectedFiles = Array.from(e.target.files || []);
@@ -114,6 +129,8 @@ function UploadPage() {
     }
     e.target.value = '';
   };
+
+
 
   const openConfirmation = () => {
     if (files.length === 0 || isOverLimit || isTransferring) return;
@@ -124,12 +141,20 @@ function UploadPage() {
 
   const handleConfirmedSend = async () => {
     setShowConfirmModal(false);
-    await sendFiles({
-      files,
-      totalSelectedSize,
-      customSettings,
-      ttlSeconds
-    });
+    setIsTransferring(true);
+    try {
+      await sendFiles({
+        files,
+        useSteganography,
+        burnOnRead,
+        expiryHours,
+        maxDownloads,
+        totalSelectedSize,
+        customSettings
+      });
+    } finally {
+      setIsTransferring(false);
+    }
   };
 
   const handleCopyCode = async () => {
@@ -145,7 +170,7 @@ function UploadPage() {
     resetSendState();
     stopP2P();
     setCopied(false);
-    setTtlSeconds(0);
+    setIsTransferring(false);
     setShowAdvancedDetails(false);
     setShowCustomOverride(false);
     stateMachine.transitionTo(TransferState.IDLE);
@@ -210,10 +235,15 @@ function UploadPage() {
 
       <div className="page-header">
         <h2 className="flex items-center gap-2">
-          <Upload size={22} />
-          <span>Send Files</span>
+          <Upload size={22} /> 
+          <EncryptedText 
+            text="Send Files" 
+            encryptedClassName="text-neutral-500"
+            revealedClassName="text-neutral-900 dark:text-white"
+            revealDelayMs={50}
+          />
         </h2>
-        <p>Select your file(s) below to open an end-to-end encrypted direct P2P transfer.</p>
+        <p>Drop your file(s) below. Automatically analyzed and protected with zero-knowledge browser encryption.</p>
       </div>
 
       <div className="wizard-steps" role="navigation" aria-label="Transfer Steps">
@@ -251,15 +281,15 @@ function UploadPage() {
             <div className="upload-trust-strip animate-in">
               <div className="trust-strip-item">
                 <ShieldCheck size={15} className="text-primary" />
-                <span>Zero Server Storage</span>
+                <span>Zero-Knowledge AES-256</span>
               </div>
               <div className="trust-strip-item">
                 <Flame size={15} className="text-amber-500" />
-                <span>No Size or Time Limit</span>
+                <span>Automatic Burn-After-Read</span>
               </div>
               <div className="trust-strip-item">
                 <Radio size={15} className="text-emerald-500" />
-                <span>Direct P2P AES-256</span>
+                <span>Direct P2P or Cloud</span>
               </div>
             </div>
           )}
@@ -328,8 +358,13 @@ function UploadPage() {
               />
 
               <VaultSettings
-                ttlSeconds={ttlSeconds}
-                onChangeTtl={setTtlSeconds}
+                useSteganography={useSteganography}
+                setUseSteganography={setUseSteganography}
+                useP2P={useP2P}
+                setUseP2P={setUseP2P}
+                expiryHours={expiryHours}
+                setExpiryHours={setExpiryHours}
+                isTransferring={isTransferring}
                 onOpenGuide={() => setShowGuideModal(true)}
               />
 
@@ -381,7 +416,8 @@ function UploadPage() {
         totalSelectedSize={totalSelectedSize}
         isSmartOptimized={isSmartOptimized}
         currentOpt={currentOpt}
-        ttlSeconds={ttlSeconds}
+        useSteganography={useSteganography}
+        expiryHours={expiryHours}
       />
 
       <LocalFilePreviewModal
@@ -397,30 +433,24 @@ function UploadPage() {
       />
 
       {result && (
-        <>
-          {progress && (
-            <TransferProgress
-              progress={progress}
-              files={files}
-              totalSelectedSize={totalSelectedSize}
-              statusMessage={statusMessage}
-            />
-          )}
-          <ShareResultCard
-            result={result}
-            shareUrl={shareUrl}
-            copied={copied}
-            onCopy={handleCopyCode}
-            onNewUpload={handleClearAll}
-            onCancel={async () => {
-              const ok = await cancelTransfer();
-              if (ok) handleClearAll();
-            }}
-            isCancelling={false}
-            onPreviewFile={files.length > 0 ? () => handleOpenLocalPreview(files[0]) : null}
-            p2pState={p2pState}
-          />
-        </>
+        <ShareResultCard
+          result={result}
+          shareUrl={shareUrl}
+          copied={copied}
+          onCopy={handleCopyCode}
+          onNewUpload={handleClearAll}
+          onCancel={async () => {
+            const ok = await cancelTransfer();
+            if (ok) handleClearAll();
+          }}
+          isCancelling={false}
+          onRefreshQRToken={refreshQRToken}
+          isRefreshingToken={isRefreshingToken}
+          refreshCount={refreshCount}
+          refreshLimitReached={refreshLimitReached}
+          onPreviewFile={files.length > 0 ? () => handleOpenLocalPreview(files[0]) : null}
+          p2pState={p2pState}
+        />
       )}
 
       {/* Sender History Dashboard */}

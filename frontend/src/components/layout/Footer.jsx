@@ -13,11 +13,11 @@ export const Footer = memo(function Footer({ onScrollToSection }) {
       <div className="footer-container">
         <div className="footer-brand">
           <div className="footer-logo">
-            <img src={brandLogo} alt="FileNexa Logo" className="footer-logo-img" />
-            <span>FileNexa</span>
+            <img src={brandLogo} alt="FileShare Logo" className="footer-logo-img" />
+            <span>FileShare</span>
           </div>
           <p className="footer-quote-text">
-            FileNexa &mdash; Zero Storage, Unlimited P2P File Transfer.
+            FileShare &mdash; Secure, simple file sharing.
           </p>
         </div>
         <div className="footer-links">

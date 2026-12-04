@@ -54,23 +54,18 @@ export function SenderHistoryDashboard({ onSelectTransferForQR, activeTransferId
 
   const handleCancelTransfer = async (item) => {
     if (!item?.fileId) return;
-    const promptMsg = item.isP2P
-      ? `Close and remove "${item.fileName}" from your session history?`
-      : `Are you sure you want to permanently cancel and delete "${item.fileName}" from the server?`;
-    const confirmCancel = window.confirm(promptMsg);
+    const confirmCancel = window.confirm(`Are you sure you want to permanently cancel and delete "${item.fileName}" from the server?`);
     if (!confirmCancel) return;
 
     setCancellingId(item.fileId);
     try {
       const ownerToken = item.ownerToken || sessionStorage.getItem(`fs_owner_${item.fileId}`);
-      if (ownerToken && !item.isP2P) {
+      if (ownerToken) {
         await api.cancel(item.fileId, ownerToken);
       }
       updateTransferInHistory(item.fileId, { status: 'cancelled' });
       reloadHistory();
-      if (!item.isP2P) {
-        await fetchStorage();
-      }
+      await fetchStorage();
     } catch (err) {
       console.warn('Could not cancel server transfer:', err);
       updateTransferInHistory(item.fileId, { status: 'cancelled' });
@@ -112,21 +107,18 @@ export function SenderHistoryDashboard({ onSelectTransferForQR, activeTransferId
     return null;
   }
 
-  const formatRemainingTime = (expiresAt, isP2P) => {
-    if (!expiresAt) return isP2P ? 'No Time Limit' : 'No expiry set';
+  const formatRemainingTime = (expiresAt) => {
+    if (!expiresAt) return 'No expiry set';
     const diff = new Date(expiresAt).getTime() - now;
     if (diff <= 0) return 'Expired';
     const totalSecs = Math.floor(diff / 1000);
-    const hrs = Math.floor(totalSecs / 3600);
-    const mins = Math.floor((totalSecs % 3600) / 60);
+    const mins = Math.floor(totalSecs / 60);
     const secs = totalSecs % 60;
-    if (hrs > 0) return `${hrs}h ${mins}m ${secs < 10 ? '0' : ''}${secs}s left`;
     return `${mins}m ${secs < 10 ? '0' : ''}${secs}s remaining`;
   };
 
   const usedMb = userStorage ? userStorage.used_mb : 0;
   const maxMb = userStorage ? userStorage.max_mb : 1024;
-  const hasServerStorage = usedMb > 0 || history.some((h) => !h.isP2P);
 
   return (
     <div className="sender-history-section animate-in" aria-label="Active Transfers Dashboard">
@@ -137,19 +129,17 @@ export function SenderHistoryDashboard({ onSelectTransferForQR, activeTransferId
           <span className="badge badge-primary">{history.length}</span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          {hasServerStorage && (
-            <button
-              type="button"
-              className="btn btn-secondary btn-xs"
-              onClick={handleClearStorage}
-              disabled={isClearingStorage || usedMb === 0}
-              title="Wipe your 1 GB personal storage and delete all your active uploads"
-              style={{ color: 'var(--danger-fg, #ef4444)', borderColor: 'var(--border-default)' }}
-            >
-              <Trash2 size={12} className="mr-1" />
-              <span>{isClearingStorage ? 'Wiping...' : `Clear My Storage (${usedMb} MB / ${maxMb} MB)`}</span>
-            </button>
-          )}
+          <button
+            type="button"
+            className="btn btn-secondary btn-xs"
+            onClick={handleClearStorage}
+            disabled={isClearingStorage || usedMb === 0}
+            title="Wipe your 1 GB personal storage and delete all your active uploads"
+            style={{ color: 'var(--danger-fg, #ef4444)', borderColor: 'var(--border-default)' }}
+          >
+            <Trash2 size={12} className="mr-1" />
+            <span>{isClearingStorage ? 'Wiping...' : `Clear My Storage (${usedMb} MB / ${maxMb} MB)`}</span>
+          </button>
           <button
             type="button"
             className="btn btn-ghost btn-xs"
@@ -176,8 +166,7 @@ export function SenderHistoryDashboard({ onSelectTransferForQR, activeTransferId
         {history.map((item) => {
           const isExpired = item.expiresAt && new Date(item.expiresAt).getTime() <= now;
           const isCancelled = item.status === 'cancelled';
-          const isP2PItem = Boolean(item.isP2P);
-          const isBurn = !isP2PItem && (Boolean(item.burnOnRead ?? item.burn_on_read) || item.maxDownloads === 1);
+          const isBurn = Boolean(item.burnOnRead ?? item.burn_on_read) || item.maxDownloads === 1;
           const isCurrent = item.fileId === activeTransferId;
 
           return (
@@ -194,9 +183,6 @@ export function SenderHistoryDashboard({ onSelectTransferForQR, activeTransferId
                     {isCurrent && <span className="badge badge-emerald">Active Now</span>}
                     {isCancelled && <span className="badge badge-danger">Cancelled</span>}
                     {isExpired && !isCancelled && <span className="badge badge-slate">Expired</span>}
-                    {!isExpired && !isCancelled && isP2PItem && (
-                      <span className="badge badge-primary">Direct P2P</span>
-                    )}
                     {!isExpired && !isCancelled && isBurn && (
                       <span className="badge badge-amber">
                         <Flame size={12} /> Burn on Read
@@ -209,7 +195,7 @@ export function SenderHistoryDashboard({ onSelectTransferForQR, activeTransferId
                     <span>{item.fileCount} file{item.fileCount > 1 ? 's' : ''}</span>
                     <span className="dot-sep">•</span>
                     <span className="history-time-badge">
-                      <Clock size={12} /> {formatRemainingTime(item.expiresAt, isP2PItem)}
+                      <Clock size={12} /> {formatRemainingTime(item.expiresAt)}
                     </span>
                   </div>
                 </div>
@@ -240,11 +226,9 @@ export function SenderHistoryDashboard({ onSelectTransferForQR, activeTransferId
               <div className="history-card-footer">
                 <div className="history-status-pill">
                   {isCancelled ? (
-                    <span className="status-text text-muted">{isP2PItem ? 'Session closed' : 'Deleted from server'}</span>
+                    <span className="status-text text-muted">Deleted from server</span>
                   ) : isExpired ? (
-                    <span className="status-text text-muted">{isP2PItem ? 'Time limit expired' : 'Auto-purged on expiry'}</span>
-                  ) : isP2PItem ? (
-                    <span className="status-text text-primary">Zero-Storage P2P</span>
+                    <span className="status-text text-muted">Auto-purged on expiry</span>
                   ) : isBurn ? (
                     <span className="status-text text-warning">Active • Burn on Read</span>
                   ) : (

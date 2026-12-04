@@ -74,26 +74,20 @@ export function DecryptedFilesList({
                 </div>
 
                 <div className="file-row-actions">
-                  {file.blob || file.data ? (
-                    <>
-                      <button
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => onOpenPreview(file, idx)}
-                        title="Preview this file"
-                      >
-                        <Eye size={13} /> Preview
-                      </button>
-                      <button
-                        className="btn btn-primary btn-sm"
-                        onClick={() => onDownloadSingleFile(file)}
-                        title="Download this file individually"
-                      >
-                        <Download size={13} /> Save Only This
-                      </button>
-                    </>
-                  ) : (
-                    <span className="badge badge-emerald">Saved to Disk</span>
-                  )}
+                  <button
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => onOpenPreview(file, idx)}
+                    title="Preview this file"
+                  >
+                    <Eye size={13} /> Preview
+                  </button>
+                  <button
+                    className="btn btn-primary btn-sm"
+                    onClick={() => onDownloadSingleFile(file)}
+                    title="Download this file individually"
+                  >
+                    <Download size={13} /> Save Only This
+                  </button>
                 </div>
               </div>
             ))}
@@ -137,24 +131,6 @@ export function DecryptedFilesList({
         >
           <Download size={18} /> Save File to Downloads
         </a>
-      )}
-
-      {decryptedFiles.length === 1 && !decryptedBlobUrl && (
-        <div className="status-message success" style={{ justifyContent: 'center' }}>
-          {decryptedFiles[0]?.directSaved ? (
-            <span>File decrypted and saved directly to your chosen disk location.</span>
-          ) : decryptedFiles[0]?.blob ? (
-            <button
-              type="button"
-              className="btn btn-primary btn-md"
-              onClick={() => onDownloadSingleFile(decryptedFiles[0])}
-            >
-              <Download size={16} /> Save File to Downloads
-            </button>
-          ) : (
-            <span>File received and decrypted successfully.</span>
-          )}
-        </div>
       )}
 
       <button className="btn btn-secondary button-block" onClick={onNewSearch}>
