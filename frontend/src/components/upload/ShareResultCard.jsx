@@ -32,11 +32,18 @@ export function ShareResultCard({
 }) {
   const [now, setNow] = useState(Date.now());
   const [showQRModal, setShowQRModal] = useState(false);
+  const [confirmPurge, setConfirmPurge] = useState(false);
 
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    if (!confirmPurge) return;
+    const t = setTimeout(() => setConfirmPurge(false), 4000);
+    return () => clearTimeout(t);
+  }, [confirmPurge]);
 
   if (!result) return null;
 
@@ -282,13 +289,20 @@ export function ShareResultCard({
       <div className="result-actions-footer">
         <button
           type="button"
-          onClick={onCancel}
+          onClick={() => {
+            if (!confirmPurge) {
+              setConfirmPurge(true);
+              return;
+            }
+            setConfirmPurge(false);
+            onCancel?.();
+          }}
           disabled={isCancelling}
           className="btn btn-danger btn-md"
           title="Permanently remove file from server immediately"
         >
           <Trash2 size={16} />
-          {isCancelling ? 'Deleting...' : 'Cancel & Purge File Now'}
+          {isCancelling ? 'Purging...' : confirmPurge ? 'Click Again to Confirm Purge' : 'Cancel & Purge File Now'}
         </button>
 
         <button

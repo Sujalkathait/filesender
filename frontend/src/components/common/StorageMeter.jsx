@@ -22,9 +22,13 @@ export function StorageMeter() {
 
   useEffect(() => {
     fetchStats();
+    window.addEventListener('fs:history-updated', fetchStats);
     // Refresh stats every 30 seconds
     const intervalId = setInterval(fetchStats, 30000);
-    return () => clearInterval(intervalId);
+    return () => {
+      window.removeEventListener('fs:history-updated', fetchStats);
+      clearInterval(intervalId);
+    };
   }, []);
 
   if (loading) return null; // Don't show skeleton to keep UI clean, it loads fast

@@ -14,14 +14,18 @@ import { getSenderHistory, removeTransferFromHistory, updateTransferInHistory, c
  * and providing quick code copy, QR display, and cancellation controls.
  * Note: Users never see download counts, download history, or internal transfer statistics.
  */
-export function SenderHistoryDashboard({ onSelectTransferForQR, activeTransferId }) {
+export function SenderHistoryDashboard({ onSelectTransferForQR, activeTransferId, onTransferCancelled }) {
   const [history, setHistory] = useState([]);
   const [copiedId, setCopiedId] = useState(null);
   const [cancellingId, setCancellingId] = useState(null);
+  const [confirmCancelId, setConfirmCancelId] = useState(null);
   const [now, setNow] = useState(Date.now());
   const [userStorage, setUserStorage] = useState(null);
   const [isClearingStorage, setIsClearingStorage] = useState(false);
+  const [confirmClearStorage, setConfirmClearStorage] = useState(false);
+  const [confirmClearHistory, setConfirmClearHistory] = useState(false);
   const [storageMessage, setStorageMessage] = useState(null);
+  const [storageError, setStorageError] = useState(null);
 
   const reloadHistory = () => {
     setHistory(getSenderHistory());
@@ -37,11 +41,37 @@ export function SenderHistoryDashboard({ onSelectTransferForQR, activeTransferId
   useEffect(() => {
     reloadHistory();
     fetchStorage();
+    const onUpdate = () => {
+      reloadHistory();
+      fetchStorage();
+    };
+    window.addEventListener('fs:history-updated', onUpdate);
     const timer = setInterval(() => {
       setNow(Date.now());
     }, 1000);
-    return () => clearInterval(timer);
+    return () => {
+      window.removeEventListener('fs:history-updated', onUpdate);
+      clearInterval(timer);
+    };
   }, []);
+
+  useEffect(() => {
+    if (!confirmClearStorage) return;
+    const t = setTimeout(() => setConfirmClearStorage(false), 4000);
+    return () => clearTimeout(t);
+  }, [confirmClearStorage]);
+
+  useEffect(() => {
+    if (!confirmClearHistory) return;
+    const t = setTimeout(() => setConfirmClearHistory(false), 4000);
+    return () => clearTimeout(t);
+  }, [confirmClearHistory]);
+
+  useEffect(() => {
+    if (!confirmCancelId) return;
+    const t = setTimeout(() => setConfirmCancelId(null), 4000);
+    return () => clearTimeout(t);
+  }, [confirmCancelId]);
 
   const handleCopyCode = async (code, fileId) => {
     if (!code) return;
@@ -54,48 +84,78 @@ export function SenderHistoryDashboard({ onSelectTransferForQR, activeTransferId
 
   const handleCancelTransfer = async (item) => {
     if (!item?.fileId) return;
-    const confirmCancel = window.confirm(`Are you sure you want to permanently cancel and delete "${item.fileName}" from the server?`);
-    if (!confirmCancel) return;
+    if (confirmCancelId !== item.fileId) {
+      setConfirmCancelId(item.fileId);
+      return;
+    }
 
+    setConfirmCancelId(null);
     setCancellingId(item.fileId);
+    setStorageError(null);
     try {
-      const ownerToken = item.ownerToken || sessionStorage.getItem(`fs_owner_${item.fileId}`);
-      if (ownerToken) {
-        await api.cancel(item.fileId, ownerToken);
+      let ownerToken = item.ownerToken;
+      if (!ownerToken) {
+        try {
+          ownerToken = sessionStorage.getItem(`fs_owner_${item.fileId}`);
+        } catch (_) {}
       }
+      if (ownerToken) {
+        await api.cancel(item.fileId, ownerToken).catch((err) => {
+          if (err.status !== 404) throw err;
+        });
+      }
+      try {
+        sessionStorage.removeItem(`fs_owner_${item.fileId}`);
+      } catch (_) {}
       updateTransferInHistory(item.fileId, { status: 'cancelled' });
       reloadHistory();
       await fetchStorage();
+      onTransferCancelled?.(item.fileId);
+      setStorageMessage(`Purged "${item.fileName}" from server.`);
+      setTimeout(() => setStorageMessage(null), 4000);
     } catch (err) {
-      console.warn('Could not cancel server transfer:', err);
-      updateTransferInHistory(item.fileId, { status: 'cancelled' });
-      reloadHistory();
+      setStorageError(err.message || 'Could not cancel server transfer.');
+      setTimeout(() => setStorageError(null), 5000);
     } finally {
       setCancellingId(null);
     }
   };
 
   const handleClearStorage = async () => {
-    const usedMb = userStorage?.used_mb || 0;
-    const confirmClear = window.confirm(
-      `Clear your 1 GB personal storage (${usedMb} MB currently used)?\n\nThis will permanently delete all your active uploaded files from the server and instantly reset your quota to 0 MB / 1024 MB.`
-    );
-    if (!confirmClear) return;
+    if (!confirmClearStorage) {
+      setConfirmClearStorage(true);
+      return;
+    }
 
+    const usedMb = userStorage?.used_mb || 0;
+    setConfirmClearStorage(false);
     setIsClearingStorage(true);
     setStorageMessage(null);
+    setStorageError(null);
     try {
       const res = await api.clearUserStorage();
       clearAllTransferHistory();
       reloadHistory();
       await fetchStorage();
-      setStorageMessage(`Storage wiped! Freed ${res.freed_mb ?? usedMb} MB. Quota reset to 0 MB.`);
+      window.dispatchEvent(new CustomEvent('fs:history-updated'));
+      setStorageMessage(`Storage wiped! Freed ${res.freed_mb ?? usedMb} MB. Quota reset to 0 MB / 1024 MB.`);
       setTimeout(() => setStorageMessage(null), 4000);
     } catch (err) {
-      alert(err.message || 'Could not clear storage');
+      setStorageError(err.message || 'Could not clear storage');
+      setTimeout(() => setStorageError(null), 5000);
     } finally {
       setIsClearingStorage(false);
     }
+  };
+
+  const handleClearHistory = () => {
+    if (!confirmClearHistory) {
+      setConfirmClearHistory(true);
+      return;
+    }
+    setConfirmClearHistory(false);
+    clearAllTransferHistory();
+    reloadHistory();
   };
 
   const handleRemoveRecord = (fileId) => {
@@ -117,8 +177,10 @@ export function SenderHistoryDashboard({ onSelectTransferForQR, activeTransferId
     return `${mins}m ${secs < 10 ? '0' : ''}${secs}s remaining`;
   };
 
+  const usedBytes = userStorage ? Number(userStorage.used_bytes || 0) : 0;
   const usedMb = userStorage ? userStorage.used_mb : 0;
   const maxMb = userStorage ? userStorage.max_mb : 1024;
+  const usedLabel = usedBytes > 0 && usedMb === 0 ? '<1' : usedMb;
 
   return (
     <div className="sender-history-section animate-in" aria-label="Active Transfers Dashboard">
@@ -128,37 +190,44 @@ export function SenderHistoryDashboard({ onSelectTransferForQR, activeTransferId
           <h3 className="sender-history-title">My Shared Transfers</h3>
           <span className="badge badge-primary">{history.length}</span>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <button
             type="button"
-            className="btn btn-secondary btn-xs"
+            className={`btn ${confirmClearStorage ? 'btn-danger' : 'btn-secondary'} btn-xs`}
             onClick={handleClearStorage}
-            disabled={isClearingStorage || usedMb === 0}
-            title="Wipe your 1 GB personal storage and delete all your active uploads"
-            style={{ color: 'var(--danger-fg, #ef4444)', borderColor: 'var(--border-default)' }}
+            disabled={isClearingStorage || (usedBytes === 0 && history.length === 0)}
+            title="Wipe your 1024 MB personal storage and delete all your active uploads"
+            style={!confirmClearStorage ? { color: 'var(--danger-fg, #ef4444)', borderColor: 'var(--border-default)' } : undefined}
           >
             <Trash2 size={12} className="mr-1" />
-            <span>{isClearingStorage ? 'Wiping...' : `Clear My Storage (${usedMb} MB / ${maxMb} MB)`}</span>
+            <span>
+              {isClearingStorage
+                ? 'Wiping...'
+                : confirmClearStorage
+                ? 'Confirm Wipe 1024 MB?'
+                : `Clear My Storage (${usedLabel} MB / ${maxMb} MB)`}
+            </span>
           </button>
           <button
             type="button"
-            className="btn btn-ghost btn-xs"
-            onClick={() => {
-              if (window.confirm('Clear all transfer history records from this browser?')) {
-                clearAllTransferHistory();
-                reloadHistory();
-              }
-            }}
+            className={`btn ${confirmClearHistory ? 'btn-danger' : 'btn-ghost'} btn-xs`}
+            onClick={handleClearHistory}
+            disabled={history.length === 0}
             title="Clear local transfer history"
           >
-            Clear History
+            {confirmClearHistory ? 'Confirm Clear?' : 'Clear History'}
           </button>
         </div>
       </div>
 
       {storageMessage && (
-        <div style={{ padding: '0 8px 12px', fontSize: '0.76rem', color: 'var(--success-fg, #10b981)', fontWeight: 500 }}>
+        <div style={{ padding: '0 8px 12px', fontSize: '0.78rem', color: 'var(--success-fg, #10b981)', fontWeight: 500 }}>
           ✓ {storageMessage}
+        </div>
+      )}
+      {storageError && (
+        <div style={{ padding: '0 8px 12px', fontSize: '0.78rem', color: 'var(--danger-fg, #ef4444)', fontWeight: 500 }}>
+          {storageError}
         </div>
       )}
 
@@ -256,7 +325,12 @@ export function SenderHistoryDashboard({ onSelectTransferForQR, activeTransferId
                       disabled={cancellingId === item.fileId}
                       title="Cancel and permanently delete file from server"
                     >
-                      <Trash2 size={13} /> Cancel
+                      <Trash2 size={13} />
+                      {cancellingId === item.fileId
+                        ? 'Purging...'
+                        : confirmCancelId === item.fileId
+                        ? 'Confirm Purge?'
+                        : 'Cancel & Purge'}
                     </button>
                   ) : (
                     <button

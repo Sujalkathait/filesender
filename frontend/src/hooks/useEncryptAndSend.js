@@ -11,7 +11,7 @@ import { embedPayloadInImage } from '../steganography';
 import { api } from '../services/api';
 import { createProgressThrottle } from '../services/progress';
 import { TransferState } from '../stateMachine';
-import { saveTransferToHistory } from '../services/transferHistory';
+import { saveTransferToHistory, updateTransferInHistory } from '../services/transferHistory';
 
 const STEGO_MAX_PAYLOAD_BYTES = 10 * 1024 * 1024;
 const MAX_REFRESHES = 5;
@@ -228,6 +228,9 @@ export function useEncryptAndSend(stateMachine) {
         burnOnRead,
         ownerToken: data.owner_token || null
       });
+      try {
+        window.dispatchEvent(new CustomEvent('fs:history-updated'));
+      } catch (_) {}
     } catch (err) {
       const status = err.status;
       const msg = (err.message || '').toLowerCase();
@@ -288,19 +291,36 @@ export function useEncryptAndSend(stateMachine) {
   }, []);
 
   const cancelTransfer = useCallback(async () => {
-    if (!result?.fileId || !result.ownerToken) return false;
-    try {
-      await api.deleteFile(result.fileId, result.ownerToken);
+    if (!result?.fileId) return false;
+    let ownerToken = result.ownerToken;
+    if (!ownerToken) {
       try {
-        sessionStorage.removeItem(`fs_owner_${result.fileId}`);
+        ownerToken = sessionStorage.getItem(`fs_owner_${result.fileId}`);
       } catch (_) {}
-      return true;
-    } catch (err) {
-      setError(err.status === 403
-        ? 'Could not cancel this transfer from this browser tab.'
-        : (err.message || 'Could not cancel the transfer.'));
+    }
+    if (!ownerToken) {
+      setError('Owner token missing for this transfer.');
       return false;
     }
+    try {
+      await api.deleteFile(result.fileId, ownerToken);
+    } catch (err) {
+      // Treat 404 (already expired or purged) as successfully removed from server
+      if (err.status !== 404) {
+        setError(err.status === 403
+          ? 'Could not cancel this transfer from this browser tab.'
+          : (err.message || 'Could not cancel the transfer.'));
+        return false;
+      }
+    }
+    try {
+      sessionStorage.removeItem(`fs_owner_${result.fileId}`);
+    } catch (_) {}
+    updateTransferInHistory(result.fileId, { status: 'cancelled' });
+    try {
+      window.dispatchEvent(new CustomEvent('fs:history-updated'));
+    } catch (_) {}
+    return true;
   }, [result]);
 
   return {

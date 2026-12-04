@@ -23,7 +23,6 @@ import { SenderHistoryDashboard } from '../components/upload/SenderHistoryDashbo
 import { QRCodeModal } from '../components/upload/QRCodeModal';
 import { Button } from '../components/ui/button';
 import { Spinner } from '../components/ui/spinner';
-import { EncryptedText } from '../components/ui/encrypted-text';
 
 /**
  * Upload Page Orchestrator Component
@@ -43,6 +42,7 @@ function UploadPage() {
   // Pre-Transfer Confirmation Modal State
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [isTransferring, setIsTransferring] = useState(false);
+  const [isCancelling, setIsCancelling] = useState(false);
 
   // Vault Options
   const [useSteganography, setUseSteganography] = useState(false);
@@ -235,13 +235,8 @@ function UploadPage() {
 
       <div className="page-header">
         <h2 className="flex items-center gap-2">
-          <Upload size={22} /> 
-          <EncryptedText 
-            text="Send Files" 
-            encryptedClassName="text-neutral-500"
-            revealedClassName="text-neutral-900 dark:text-white"
-            revealDelayMs={50}
-          />
+          <Upload size={22} />
+          <span>Send Files</span>
         </h2>
         <p>Drop your file(s) below. Automatically analyzed and protected with zero-knowledge browser encryption.</p>
       </div>
@@ -440,10 +435,15 @@ function UploadPage() {
           onCopy={handleCopyCode}
           onNewUpload={handleClearAll}
           onCancel={async () => {
-            const ok = await cancelTransfer();
-            if (ok) handleClearAll();
+            setIsCancelling(true);
+            try {
+              const ok = await cancelTransfer();
+              if (ok) handleClearAll();
+            } finally {
+              setIsCancelling(false);
+            }
           }}
-          isCancelling={false}
+          isCancelling={isCancelling}
           onRefreshQRToken={refreshQRToken}
           isRefreshingToken={isRefreshingToken}
           refreshCount={refreshCount}
@@ -457,6 +457,11 @@ function UploadPage() {
       <SenderHistoryDashboard
         activeTransferId={result?.fileId}
         onSelectTransferForQR={(item) => setQrModalItem(item)}
+        onTransferCancelled={(fileId) => {
+          if (result?.fileId === fileId) {
+            handleClearAll();
+          }
+        }}
       />
 
       <QRCodeModal
