@@ -32,12 +32,14 @@ export function buildLogicalPacket(headerObj, payload) {
 }
 
 /**
- * Yield framed slices bounded by maxPayloadBytes with a 16-byte header:
+ * Yield framed slices whose total wire size (FRAME_HEADER_SIZE + slice) fits
+ * within maxFrameBytes:
  * [4B magic "FN01"][4B packetId BE][4B partIndex BE][4B totalParts BE][slice...]
  */
-export function* splitPacketIntoFrames(logicalPacket, packetId, maxPayloadBytes = DEFAULT_MAX_FRAME_PAYLOAD) {
+export function* splitPacketIntoFrames(logicalPacket, packetId, maxFrameBytes = DEFAULT_MAX_FRAME_PAYLOAD) {
   const bytes = logicalPacket instanceof Uint8Array ? logicalPacket : new Uint8Array(logicalPacket);
-  const safeSliceSize = Math.max(1024, Math.min(65536, maxPayloadBytes || DEFAULT_MAX_FRAME_PAYLOAD));
+  const frameBudget = Math.max(512 + FRAME_HEADER_SIZE, Math.min(65536, maxFrameBytes || DEFAULT_MAX_FRAME_PAYLOAD));
+  const safeSliceSize = frameBudget - FRAME_HEADER_SIZE;
   const totalParts = Math.max(1, Math.ceil(bytes.byteLength / safeSliceSize));
 
   for (let partIndex = 0; partIndex < totalParts; partIndex++) {

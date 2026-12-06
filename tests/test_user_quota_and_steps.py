@@ -62,6 +62,7 @@ def test_per_user_storage_quota_isolation():
         "original_name": "alice.bin",
         "original_size": str(700 * 1024 * 1024),
         "burn_on_read": "0",
+        "expiry_seconds": "180",
         "access_hash": PROOF,
     }, headers={"X-Client-ID": user_a}, content_type="multipart/form-data")
     assert r1.status_code == 200
@@ -74,6 +75,7 @@ def test_per_user_storage_quota_isolation():
         "original_name": "bob.bin",
         "original_size": str(700 * 1024 * 1024),
         "burn_on_read": "0",
+        "expiry_seconds": "180",
         "access_hash": PROOF,
     }, headers={"X-Client-ID": user_b}, content_type="multipart/form-data")
     assert r2.status_code == 200
@@ -86,6 +88,7 @@ def test_per_user_storage_quota_isolation():
         "original_name": "alice2.bin",
         "original_size": str(400 * 1024 * 1024),
         "burn_on_read": "0",
+        "expiry_seconds": "180",
         "access_hash": PROOF,
     }, headers={"X-Client-ID": user_a}, content_type="multipart/form-data")
     assert r3.status_code == 413
@@ -113,6 +116,7 @@ def test_user_storage_status_and_manual_clear():
         "original_name": "doc1.pdf",
         "original_size": str(150 * 1024 * 1024),
         "burn_on_read": "0",
+        "expiry_seconds": "180",
         "access_hash": PROOF,
     }, headers={"X-Client-ID": user_id}, content_type="multipart/form-data")
     assert r1.status_code == 200
@@ -125,6 +129,7 @@ def test_user_storage_status_and_manual_clear():
         "original_name": "doc2.pdf",
         "original_size": str(250 * 1024 * 1024),
         "burn_on_read": "0",
+        "expiry_seconds": "180",
         "access_hash": PROOF,
     }, headers={"X-Client-ID": user_id}, content_type="multipart/form-data")
     assert r2.status_code == 200
@@ -168,6 +173,7 @@ def test_preview_max_2_views_and_download_max_2_saves():
         "original_size": "16",
         "max_downloads": "2",
         "burn_on_read": "1",
+        "expiry_seconds": "180",
         "access_hash": PROOF,
     }, content_type="multipart/form-data")
     assert r.status_code == 200

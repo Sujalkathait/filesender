@@ -1,11 +1,11 @@
 import React, { memo } from 'react';
 import { Link } from 'react-router-dom';
-import { Zap, Upload, Download, BookOpen, HelpCircle, Github } from 'lucide-react';
+import { Github } from 'lucide-react';
 import brandLogo from '../../image/icons.png';
 
 /**
  * App Footer Component
- * Primary Responsibility: Display footer brand, slogan, and sitemap anchor navigation links.
+ * Minimal footer with brand mark, primary links, and source attribution.
  */
 export const Footer = memo(function Footer({ onScrollToSection }) {
   return (
@@ -13,42 +13,35 @@ export const Footer = memo(function Footer({ onScrollToSection }) {
       <div className="footer-container">
         <div className="footer-brand">
           <div className="footer-logo">
-            <img src={brandLogo} alt="Filenexa Logo" className="footer-logo-img" />
+            <img src={brandLogo} alt="Filenexa" className="footer-logo-img" />
             <span>Filenexa</span>
           </div>
-          <p className="footer-quote-text">
-            Filenexa &mdash; Zero-knowledge encrypted file sharing.
-          </p>
+          <p className="footer-quote-text">Zero-knowledge encrypted file transfer.</p>
         </div>
+
         <div className="footer-links">
-          <Link to="/"><Zap size={13} /> Home</Link>
-          <Link to="/upload"><Upload size={13} /> Send Files</Link>
-          <Link to="/download"><Download size={13} /> Receive Files</Link>
+          <Link to="/">Home</Link>
+          <Link to="/upload">Send</Link>
+          <Link to="/download">Receive</Link>
           <Link to="/#how-to-use" onClick={(e) => onScrollToSection(e, 'how-to-use')}>
-            <BookOpen size={13} /> How to Use
+            How It Works
           </Link>
           <Link to="/#faq" onClick={(e) => onScrollToSection(e, 'faq')}>
-            <HelpCircle size={13} /> FAQ
+            FAQ
           </Link>
           <a
             href="https://github.com/Sujalkathait/filesender"
             target="_blank"
             rel="noopener noreferrer"
+            className="footer-github-link"
           >
-            <Github size={13} /> GitHub Repo
+            <Github size={13} /> GitHub
           </a>
         </div>
       </div>
+
       <div className="footer-credits">
-        Built by <strong>Sujal Kathait</strong> &bull;{' '}
-        <a
-          href="https://github.com/Sujalkathait/filesender"
-          target="_blank"
-          rel="noopener noreferrer"
-          style={{ color: 'inherit', textDecoration: 'underline', textUnderlineOffset: '3px' }}
-        >
-          github.com/Sujalkathait/filesender
-        </a>
+        Built by <strong>Sujal Kathait</strong>
       </div>
     </footer>
   );

@@ -33,9 +33,16 @@ export { formatBytes } from './utils/format.js';
 export { copyToClipboard } from './utils/clipboard.js';
 export { compressData, decompressData } from './compression.js';
 
+function requireSubtleCrypto() {
+  if (typeof globalThis.crypto === 'undefined' || !globalThis.crypto.subtle) {
+    throw new Error('Browser encryption requires HTTPS or localhost. Please open Filenexa over HTTPS on mobile/LAN.');
+  }
+  return globalThis.crypto.subtle;
+}
+
 export async function computeAccessProof(password) {
   const data = new TextEncoder().encode(`fileshare-access:${password || ''}`);
-  const digest = await crypto.subtle.digest('SHA-256', data);
+  const digest = await requireSubtleCrypto().digest('SHA-256', data);
   return bytesToHex(new Uint8Array(digest));
 }
 
@@ -46,7 +53,7 @@ export async function computeAccessProof(password) {
  */
 export async function deriveFileId(shortCode) {
   const data = new TextEncoder().encode(`file_id_salt:${shortCode || ''}`);
-  const digest = await crypto.subtle.digest('SHA-256', data);
+  const digest = await requireSubtleCrypto().digest('SHA-256', data);
   // Take first 32 chars of hex to match UUID length loosely
   return bytesToHex(new Uint8Array(digest)).substring(0, 32);
 }
@@ -143,6 +150,7 @@ async function unwrapFileKey(wrappedKeyBytes, wrapIVBytes, wrappingKey) {
  * - Wrapped key blob (file key encrypted with PIN-derived wrapping key)
  */
 export async function generateKey() {
+  requireSubtleCrypto();
   const salt = crypto.getRandomValues(new Uint8Array(SALT_LENGTH));
   const iv = crypto.getRandomValues(new Uint8Array(IV_LENGTH));
 

@@ -1,6 +1,7 @@
 /**
  * FileNexa Peer Connection Manager
- * Manages RTCPeerConnection lifecycle, ICE servers, ICE restart recovery, and mode detection (LAN / STUN / TURN).
+ * Manages RTCPeerConnection lifecycle, ICE servers, automatic ICE restart recovery,
+ * network-change handling, and mode detection (LAN / STUN / TURN).
  */
 
 import { DEFAULT_MAX_FRAME_PAYLOAD } from './packetFraming.js';
@@ -13,28 +14,38 @@ export const DEFAULT_ICE_SERVERS = [
 ];
 
 export class PeerManager {
-  constructor({ iceServers, onIceCandidate, onConnectionStateChange, onModeDetected }) {
+  constructor({ iceServers, onIceCandidate, onConnectionStateChange, onModeDetected, onNeedIceRestart, onConnectionFailed }) {
     this.iceServers = iceServers && iceServers.length > 0 ? iceServers : DEFAULT_ICE_SERVERS;
     this.onIceCandidate = onIceCandidate;
     this.onConnectionStateChange = onConnectionStateChange;
     this.onModeDetected = onModeDetected;
+    this.onNeedIceRestart = onNeedIceRestart;
+    this.onConnectionFailed = onConnectionFailed;
     this.peerConnection = null;
     this.connectionMode = 'detecting';
     this._reconnectTimer = null;
-    this._didRestartIce = false;
+    this._iceRestartAttempts = 0;
+    this._maxIceRestarts = 3;
+    this._closed = false;
+    this._onlineHandler = null;
   }
 
   createPeerConnection() {
-    this.peerConnection = new RTCPeerConnection({ iceServers: this.iceServers });
+    this._closed = false;
+    this._iceRestartAttempts = 0;
+    this.peerConnection = new RTCPeerConnection({
+      iceServers: this.iceServers,
+      iceCandidatePoolSize: 4
+    });
 
     this.peerConnection.onicecandidate = (event) => {
-      if (event.candidate && this.onIceCandidate) {
+      if (event.candidate && this.onIceCandidate && !this._closed) {
         this.onIceCandidate(event.candidate);
       }
     };
 
-    this.peerConnection.oniceconnectionstatechange = () => {
-      const state = this.peerConnection.iceConnectionState;
+    const handleStateCheck = (state) => {
+      if (this._closed || !this.peerConnection) return;
       this.onConnectionStateChange?.(state);
 
       if (this._reconnectTimer) {
@@ -43,38 +54,83 @@ export class PeerManager {
       }
 
       if (state === 'connected' || state === 'completed') {
-        this._didRestartIce = false;
+        this._iceRestartAttempts = 0;
         this.detectConnectionMode();
       } else if (state === 'disconnected') {
         this.onModeDetected?.('reconnecting');
-        if (!this._didRestartIce && typeof this.peerConnection.restartIce === 'function') {
+        if (this._iceRestartAttempts < this._maxIceRestarts) {
           this._reconnectTimer = setTimeout(() => {
-            if (this.peerConnection && this.peerConnection.iceConnectionState === 'disconnected') {
-              this._didRestartIce = true;
-              try { this.peerConnection.restartIce(); } catch (_) {}
+            if (!this._closed && this.peerConnection && (this.peerConnection.iceConnectionState === 'disconnected' || this.peerConnection.connectionState === 'disconnected')) {
+              this._triggerIceRestart();
             }
-          }, 3000);
+          }, 2000);
         }
       } else if (state === 'failed') {
-        this.onModeDetected?.('failed');
+        if (this._iceRestartAttempts < this._maxIceRestarts) {
+          this.onModeDetected?.('reconnecting');
+          this._triggerIceRestart();
+        } else {
+          this.onModeDetected?.('failed');
+          this.onConnectionFailed?.('Peer connection lost and automatic recovery exhausted.');
+        }
       }
     };
+
+    this.peerConnection.oniceconnectionstatechange = () => {
+      if (this.peerConnection) {
+        handleStateCheck(this.peerConnection.iceConnectionState);
+      }
+    };
+
+    this.peerConnection.onconnectionstatechange = () => {
+      if (this.peerConnection) {
+        const cs = this.peerConnection.connectionState;
+        if (cs === 'failed' || cs === 'connected') {
+          handleStateCheck(cs);
+        }
+      }
+    };
+
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      this._onlineHandler = () => {
+        if (this._closed || !this.peerConnection) return;
+        const st = this.peerConnection.iceConnectionState;
+        if (st === 'disconnected' || st === 'failed') {
+          this._iceRestartAttempts = Math.min(this._iceRestartAttempts, this._maxIceRestarts - 1);
+          this._triggerIceRestart();
+        }
+      };
+      window.addEventListener('online', this._onlineHandler);
+    }
 
     return this.peerConnection;
   }
 
+  _triggerIceRestart() {
+    if (this._closed || !this.peerConnection) return;
+    if (this._iceRestartAttempts >= this._maxIceRestarts) return;
+    this._iceRestartAttempts += 1;
+    try {
+      if (typeof this.peerConnection.restartIce === 'function') {
+        this.peerConnection.restartIce();
+      }
+    } catch (_) {}
+    this.onNeedIceRestart?.(this._iceRestartAttempts);
+  }
+
   /**
-   * Compute a conservative SCTP-safe frame payload size for DataChannel.send().
+   * Compute a conservative SCTP-safe total wire frame budget for DataChannel.send().
    */
   getMaxFrameSize() {
     const sctpMax = this.peerConnection?.sctp?.maxMessageSize;
     if (typeof sctpMax === 'number' && Number.isFinite(sctpMax) && sctpMax > 2048) {
-      return Math.max(16384, Math.min(32768, Math.floor((sctpMax - 256) / 1024) * 1024));
+      return Math.max(1024, Math.min(32768, Math.floor((sctpMax - 256) / 1024) * 1024));
     }
     return DEFAULT_MAX_FRAME_PAYLOAD;
   }
 
   async detectConnectionMode() {
+    if (this._closed || !this.peerConnection) return;
     try {
       const stats = await this.peerConnection.getStats();
       let mode = 'wan-stun';
@@ -108,12 +164,24 @@ export class PeerManager {
   }
 
   close() {
+    this._closed = true;
     if (this._reconnectTimer) {
       clearTimeout(this._reconnectTimer);
       this._reconnectTimer = null;
     }
+    if (this._onlineHandler && typeof window !== 'undefined') {
+      window.removeEventListener('online', this._onlineHandler);
+      this._onlineHandler = null;
+    }
     if (this.peerConnection) {
-      try { this.peerConnection.close(); } catch (_) {}
+      try {
+        this.peerConnection.onicecandidate = null;
+        this.peerConnection.oniceconnectionstatechange = null;
+        this.peerConnection.onconnectionstatechange = null;
+        this.peerConnection.ondatachannel = null;
+        this.peerConnection.close();
+      } catch (_) {}
+      this.peerConnection = null;
     }
   }
 }

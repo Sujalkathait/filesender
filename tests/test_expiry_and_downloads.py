@@ -235,3 +235,103 @@ def test_burn_on_read_lifecycle():
     info = client.get(f"/api/v1/files/{fid}")
     assert info.status_code == 410
     assert "burn after read" in info.get_json()["detail"].lower() or "self-destruct" in info.get_json()["detail"].lower()
+
+
+def test_mandatory_expiry_options_and_rejections():
+    """Verify all 7 expiry presets succeed with server sync timestamps, and invalid/missing values return 400."""
+    from api.config import ALLOWED_EXPIRY_SECONDS
+
+    client = ProofClient(app.test_client())
+    assert ALLOWED_EXPIRY_SECONDS == (15, 30, 45, 54, 60, 120, 180)
+
+    # Reject missing, zero, empty, and unsupported expiry durations
+    bad_payloads = [
+        {},  # omitted
+        {"expiry_seconds": ""},
+        {"expiry_seconds": "0"},
+        {"expiry_seconds": "none"},
+        {"expiry_seconds": "5"},
+        {"expiry_seconds": "90"},
+        {"expiry_seconds": "3600"},
+    ]
+    for extra in bad_payloads:
+        payload = {
+            "file": (io.BytesIO(b"bad-expiry"), "bad.encrypted"),
+            "iv": "55" * 12,
+            "salt": "66" * 16,
+            "original_name": "bad.txt",
+            "original_size": "10",
+            **extra,
+        }
+        r_bad = client.post("/api/v1/files", data=payload, content_type="multipart/form-data")
+        assert r_bad.status_code == 400, f"Expected 400 for {extra}, got {r_bad.status_code}"
+
+    # Verify all 7 allowed presets succeed and return synchronized timestamps
+    for secs in ALLOWED_EXPIRY_SECONDS:
+        r = client.post("/api/v1/files", data={
+            "file": (io.BytesIO(b"preset-payload"), f"p_{secs}.encrypted"),
+            "iv": "55" * 12,
+            "salt": "66" * 16,
+            "original_name": f"preset_{secs}.txt",
+            "original_size": "14",
+            "max_downloads": "2",
+            "burn_on_read": "0",
+            "expiry_seconds": str(secs),
+        }, content_type="multipart/form-data")
+        assert r.status_code == 200, f"Expected 200 for {secs}s, got {r.status_code}"
+        data = r.get_json()
+        assert data["expires_at"] is not None
+        assert data["expiry_seconds"] == secs
+        assert isinstance(data.get("server_now"), str)
+        assert 0 < data.get("remaining_seconds", 0) <= secs
+
+        fid = data["file_id"]
+        info = client.get(f"/api/v1/files/{fid}")
+        assert info.status_code == 200
+        info_json = info.get_json()
+        assert info_json["expiry_seconds"] == secs
+        assert isinstance(info_json.get("server_now"), str)
+        assert 0 <= info_json.get("remaining_seconds", -1) <= secs
+
+
+def test_burn_after_read_does_not_conflict_with_expiry():
+    """Once burned by download, file remains burned (not misreported as expired) even after expires_at passes."""
+    from api.database import DatabaseManager
+    from api.config import DB_PATH
+
+    client = ProofClient(app.test_client())
+    r = client.post("/api/v1/files", data={
+        "file": (io.BytesIO(b"burn-vs-expiry"), "burn.encrypted"),
+        "iv": "77" * 12,
+        "salt": "88" * 16,
+        "original_name": "burn_sync.png",
+        "original_size": "14",
+        "max_downloads": "1",
+        "burn_on_read": "1",
+        "expiry_seconds": "15",
+    }, content_type="multipart/form-data")
+    assert r.status_code == 200
+    fid = r.get_json()["file_id"]
+
+    # Non-destructive preview works first
+    p = client.get(f"/api/v1/files/{fid}/content?preview=true")
+    assert p.status_code == 200
+    assert p.data == b"burn-vs-expiry"
+
+    # Actual download burns the file
+    dl = client.get(f"/api/v1/files/{fid}/content")
+    assert dl.status_code == 200
+    assert dl.data == b"burn-vs-expiry"
+
+    # Simulate expiry timestamp elapsing afterward: status must still be reported as burned, not expired
+    db = DatabaseManager(DB_PATH)
+    conn = db.get_connection()
+    past_iso = (get_utc_now() - timedelta(minutes=5)).isoformat()
+    conn.execute("UPDATE files SET expires_at = ? WHERE id = ?", (past_iso, fid))
+    conn.commit()
+    conn.close()
+
+    info = client.get(f"/api/v1/files/{fid}")
+    assert info.status_code == 410
+    detail = info.get_json()["detail"].lower()
+    assert "burn after read" in detail or "self-destruct" in detail

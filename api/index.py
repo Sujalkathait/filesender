@@ -31,19 +31,21 @@ from api.rate_limit import RateLimiter
 from api.services.transfer_service import TransferService
 from api.services.cleanup_service import CleanupService
 from api.routes.file_routes import file_bp, init_file_routes
-from api.routes.signaling import register_signaling_handlers
-from api.middleware import VercelPathMiddleware, apply_security_headers
+from api.routes.signaling import register_signaling_handlers, sweep_expired_rooms
+from api.middleware import VercelPathMiddleware, WerkzeugWebSocketCleanupMiddleware, apply_security_headers
 from api.error_handlers import register_error_handlers
 
 logger = logging.getLogger("fileshare.app")
 
 
-def _start_cleanup_thread(cleanup_service: CleanupService):
+def _start_cleanup_thread(cleanup_service: CleanupService, socketio=None):
     """One daemon thread that runs cleanup passes on an interval."""
     def loop():
         while True:
             threading.Event().wait(CLEANUP_INTERVAL_SECONDS)
             cleanup_service.run()
+            if socketio:
+                sweep_expired_rooms(socketio)
 
     thread = threading.Thread(target=loop, daemon=True, name="cleanup-thread")
     thread.start()
@@ -78,6 +80,7 @@ def create_app():
                 engineio_logger=False
             )
             register_signaling_handlers(socketio)
+            app.wsgi_app = WerkzeugWebSocketCleanupMiddleware(app.wsgi_app)
         except Exception as e:
             logger.warning("SocketIO init skipped: %s", e)
 
@@ -112,7 +115,7 @@ def create_app():
 
     # Persistent background cleanup — skip on Vercel (serverless has no persistent threads)
     if not is_vercel:
-        _start_cleanup_thread(cleanup_service)
+        _start_cleanup_thread(cleanup_service, socketio)
     else:
         logger.info("Vercel detected — skipping cleanup thread (serverless)")
 

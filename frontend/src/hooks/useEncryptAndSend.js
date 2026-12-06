@@ -1,73 +1,85 @@
 /**
- * Custom hook for encryption, steganography embedding, upload transmission, and QR refresh.
- * (LLD: Transfer Manager - Sender Hook) with Smart Transfer Optimization integration.
+ * Custom hook for encryption, upload transmission, and QR refresh.
+ * Enforces mandatory expiry countdown, clock synchronization, retry/resume, and abort support.
  */
 
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useRef } from 'react';
 import { encryptFile, createTransferCode, buildChunkMarker, computeAccessProof } from '../crypto';
 import { packFiles } from '../fileManager';
 import { SmartTransferOptimizer } from '../services/smartTransferOptimizer';
-import { embedPayloadInImage } from '../steganography';
 import { api } from '../services/api';
 import { createProgressThrottle } from '../services/progress';
 import { TransferState } from '../stateMachine';
 import { saveTransferToHistory, updateTransferInHistory } from '../services/transferHistory';
+import { isValidExpirySeconds, computeClockOffsetMs } from '../utils/expiry';
 
-const STEGO_MAX_PAYLOAD_BYTES = 10 * 1024 * 1024;
 const MAX_REFRESHES = 5;
 
 export function useEncryptAndSend(stateMachine) {
   const [progress, setProgress] = useState(null);
   const [result, setResult] = useState(null);
   const [shareUrl, setShareUrl] = useState('');
-  const [stegoSkipped, setStegoSkipped] = useState(false);
   const [refreshCount, setRefreshCount] = useState(0);
   const [isRefreshingToken, setIsRefreshingToken] = useState(false);
   const [refreshLimitReached, setRefreshLimitReached] = useState(false);
   const [error, setError] = useState(null);
+  const abortControllerRef = useRef(null);
 
   const sendFiles = useCallback(async ({
     files,
-    useSteganography,
-    burnOnRead,
+    burnOnRead = true,
+    expirySeconds,
     expiryHours,
-    maxDownloads = 10,
+    maxDownloads = 1,
     totalSelectedSize,
     customSettings = null
   }) => {
     if (!files || files.length === 0) return;
 
+    const rawExp = expirySeconds ?? expiryHours;
+    if (!isValidExpirySeconds(rawExp)) {
+      const msg = 'Please select an expiry countdown (15s, 30s, 45s, 54s, 1 min, 2 min, or 3 min).';
+      setError(msg);
+      return;
+    }
+    const expirySecs = Number(rawExp);
+
     stateMachine?.transitionTo(TransferState.PREPARE);
     setError(null);
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
 
     const smartAnalysis = SmartTransferOptimizer.analyzeBatch(files);
     const primarySmart = files.length === 1 ? SmartTransferOptimizer.analyzeFile(files[0]) : null;
 
-    let startTime = Date.now();
     let lastBytes = 0;
     let lastTime = Date.now();
+    let smoothedSpeed = 0;
 
     const updateProgressWithMetrics = (stage, percent, currentBytes = null) => {
       const now = Date.now();
       const bytes = currentBytes !== null ? currentBytes : Math.round((percent / 100) * totalSelectedSize);
       const timeDelta = (now - lastTime) / 1000;
-      let speed = 0;
 
-      if (timeDelta >= 0.3) {
-        speed = Math.round((bytes - lastBytes) / timeDelta);
+      if (timeDelta >= 0.35) {
+        const instantSpeed = Math.max(0, (bytes - lastBytes) / timeDelta);
+        smoothedSpeed = smoothedSpeed > 0
+          ? Math.round(smoothedSpeed * 0.65 + instantSpeed * 0.35)
+          : Math.round(instantSpeed);
         lastBytes = bytes;
         lastTime = now;
       }
 
       const remainingBytes = Math.max(0, totalSelectedSize - bytes);
-      const etaSeconds = speed > 0 ? Math.ceil(remainingBytes / speed) : 0;
+      const etaSeconds = smoothedSpeed > 0 ? Math.ceil(remainingBytes / smoothedSpeed) : 0;
 
       return {
         stage,
         percent,
         transferredBytes: bytes,
         totalBytes: totalSelectedSize,
-        speedBytesPerSec: speed,
+        speedBytesPerSec: smoothedSpeed,
         etaSeconds,
         mode: primarySmart ? primarySmart.mode : 'Standard',
         isSmartOptimized: !customSettings,
@@ -82,52 +94,36 @@ export function useEncryptAndSend(stateMachine) {
     try {
       stateMachine?.transitionTo(TransferState.PROCESSING);
 
-      // Package files: single file directly, or multi-file binary bundle
       const packaged = await packFiles(files);
       const targetBlob = packaged.blob;
 
       const encrypted = await encryptFile(targetBlob, (p) => {
         const prog = updateProgressWithMetrics(
           p.stage,
-          Math.min(85, p.percent || 10),
+          Math.min(82, p.percent || 10),
           Math.round(((p.percent || 10) / 100) * totalSelectedSize)
         );
         throttle.push(prog);
       });
       throttle.flush();
 
-      let uploadBlob = encrypted.encryptedBlob;
-      let uploadFileName = packaged.name + '.encrypted';
-
-      if (useSteganography) {
-        throttle.push(updateProgressWithMetrics('steganography', 75));
-        if (encrypted.encryptedSize > STEGO_MAX_PAYLOAD_BYTES) {
-          setStegoSkipped(true);
-        } else {
-          try {
-            const payloadArrayBuffer = await encrypted.encryptedBlob.arrayBuffer();
-            const payloadBytes = new Uint8Array(payloadArrayBuffer);
-            uploadBlob = await embedPayloadInImage(null, payloadBytes);
-            uploadFileName = 'vault_' + Date.now() + '.png';
-          } catch (stegoErr) {
-            console.warn('Steganography skipped:', stegoErr.message);
-            setStegoSkipped(true);
-          }
-        }
+      if (controller.signal.aborted) {
+        throw Object.assign(new Error('Upload cancelled'), { name: 'AbortError' });
       }
 
+      const uploadBlob = encrypted.encryptedBlob;
+      const uploadFileName = packaged.name + '.encrypted';
+
       stateMachine?.transitionTo(TransferState.CREATING_TRANSFER);
-      throttle.push(updateProgressWithMetrics('uploading', 88));
+      throttle.push(updateProgressWithMetrics('uploading', 84));
 
-      const effectiveMaxDownloads = Number(maxDownloads);
-
-      const rawExp = Number(expiryHours) || 60;
-      const expirySecs = Math.round(rawExp <= 1 && rawExp > 0 ? rawExp * 3600 : rawExp);
+      const effectiveMaxDownloads = burnOnRead ? 1 : Number(maxDownloads || 1);
 
       const uploadMetadata = {
         filename: uploadFileName,
         original_name: packaged.name,
         original_size: encrypted.originalSize,
+        file_count: files.length,
         iv: encrypted.iv,
         salt: encrypted.salt,
         wrapped_key: encrypted.wrappedKey,
@@ -137,16 +133,21 @@ export function useEncryptAndSend(stateMachine) {
         burn_on_read: burnOnRead ? '1' : '0',
         expiry_seconds: expirySecs.toString(),
         expiry_hours: (expirySecs / 3600).toFixed(6),
-        sharing_mode: useSteganography && burnOnRead ? 'both' : useSteganography ? 'steganography' : burnOnRead ? 'burn_on_read' : 'standard',
+        sharing_mode: burnOnRead ? 'burn_on_read' : 'standard',
         checksum: buildChunkMarker(encrypted.chunked),
         access_hash: await computeAccessProof(encrypted.password),
         file_id: encrypted.fileId
       };
 
-      const data = await api.uploadSmart(uploadBlob, uploadMetadata, (p) => {
-        const uploadPercent = 88 + Math.round(p.percent * 0.12);
-        throttle.push(updateProgressWithMetrics('uploading', uploadPercent, Math.round((uploadPercent / 100) * totalSelectedSize)));
-      });
+      const data = await api.uploadSmart(
+        uploadBlob,
+        uploadMetadata,
+        (p) => {
+          const uploadPercent = 84 + Math.round(p.percent * 0.16);
+          throttle.push(updateProgressWithMetrics('uploading', uploadPercent, Math.round((uploadPercent / 100) * totalSelectedSize)));
+        },
+        { signal: controller.signal }
+      );
 
       const transferCode = createTransferCode(data.file_id, encrypted.password);
 
@@ -156,8 +157,7 @@ export function useEncryptAndSend(stateMachine) {
         } catch (_) {}
       }
 
-      const shareReference = transferCode;
-      let bestUrl = `${window.location.origin}/download?code=${encodeURIComponent(shareReference)}#key=${encodeURIComponent(encrypted.password)}`;
+      let bestUrl = `${window.location.origin}/download?code=${encodeURIComponent(transferCode)}#key=${encodeURIComponent(encrypted.password)}`;
       const isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
       if (isLocal) {
         try {
@@ -165,11 +165,9 @@ export function useEncryptAndSend(stateMachine) {
           const lanIp = (netData.local_ips || []).find(ip => ip !== '127.0.0.1' && !ip.startsWith('127.'));
           if (lanIp) {
             const portStr = window.location.port ? `:${window.location.port}` : '';
-            bestUrl = `http://${lanIp}${portStr}/download?code=${encodeURIComponent(shareReference)}#key=${encodeURIComponent(encrypted.password)}`;
+            bestUrl = `http://${lanIp}${portStr}/download?code=${encodeURIComponent(transferCode)}#key=${encodeURIComponent(encrypted.password)}`;
           }
-        } catch (e) {
-          console.warn("Failed to fetch network info for LAN sharing URL:", e);
-        }
+        } catch (_) {}
       }
 
       setShareUrl(bestUrl);
@@ -181,6 +179,10 @@ export function useEncryptAndSend(stateMachine) {
 
       const createdAt = data.createdAt || data.created_at || new Date().toISOString();
       const expiresAt = data.expiresAt || data.expires_at;
+      const serverNow = data.serverNow || data.server_now || createdAt;
+      const remainingSeconds = data.remainingSeconds ?? data.remaining_seconds ?? expirySecs;
+      const clockOffsetMs = computeClockOffsetMs({ serverNow, expiresAt, remainingSeconds });
+
       const downloadCount = Number(data.downloadCount ?? data.download_count ?? 0);
       const downloadsRemaining = data.downloadsRemaining !== undefined && data.downloadsRemaining !== null
         ? data.downloadsRemaining
@@ -197,15 +199,18 @@ export function useEncryptAndSend(stateMachine) {
         originalName: packaged.name,
         createdAt,
         expiresAt,
+        serverNow,
+        clockOffsetMs,
         originalSize: totalSelectedSize,
         fileCount: files.length,
         isBundle: packaged.isBundle,
         fileList: packaged.fileList,
-        isBurn: burnOnRead,
+        isBurn: Boolean(burnOnRead),
+        burnOnRead: Boolean(burnOnRead),
         maxDownloads: effectiveMaxDownloads,
         downloadCount,
         downloadsRemaining,
-        expiryHours,
+        expirySeconds: expirySecs,
         ownerToken: data.owner_token || null,
         smartOptimization: primarySmart || smartAnalysis,
         isSmartOptimized: !customSettings
@@ -213,7 +218,6 @@ export function useEncryptAndSend(stateMachine) {
 
       setResult(resultPayload);
 
-      // Save to local sender transfer history for dashboard telemetry
       saveTransferToHistory({
         fileId: data.file_id,
         transferCode,
@@ -232,12 +236,17 @@ export function useEncryptAndSend(stateMachine) {
         window.dispatchEvent(new CustomEvent('fs:history-updated'));
       } catch (_) {}
     } catch (err) {
+      if (err?.name === 'AbortError') {
+        stateMachine?.transitionTo(TransferState.CANCELLED);
+        setProgress(null);
+        return;
+      }
       const status = err.status;
       const msg = (err.message || '').toLowerCase();
-      let friendly = err.message || 'Something went wrong while uploading. Please try again.';
-      if (status === 429) friendly = 'Too many uploads. Please wait a moment and retry.';
-      else if (status === 413 || msg.includes('2 gb') || msg.includes('payload too large') || msg.includes('maximum allowed size') || msg.includes('request entity too large')) {
-        friendly = 'File exceeds the server upload limit. Please select smaller files, or enable the "WebRTC Direct P2P" toggle to send unlimited file sizes directly.';
+      let friendly = err.message || 'Upload failed. Please retry.';
+      if (status === 429) friendly = 'Too many uploads. Wait a moment and retry.';
+      else if (status === 413 || msg.includes('1 gb') || msg.includes('payload too large') || msg.includes('maximum allowed size')) {
+        friendly = 'File exceeds the 1 GB cloud upload limit. Switch on Direct P2P for direct device streaming.';
       } else if (msg.includes('network') || msg.includes('failed to fetch')) {
         friendly = 'Network error during upload. Check your connection and retry.';
       }
@@ -245,16 +254,20 @@ export function useEncryptAndSend(stateMachine) {
       stateMachine?.transitionTo(TransferState.FAILED);
       setProgress(null);
     } finally {
+      abortControllerRef.current = null;
       throttle.dispose();
     }
   }, [stateMachine]);
 
+  const abortActiveUpload = useCallback(() => {
+    try { abortControllerRef.current?.abort(); } catch (_) {}
+  }, []);
+
   const refreshQRToken = useCallback(async () => {
     if (!result || isRefreshingToken || refreshLimitReached) return;
-
     if (refreshCount >= MAX_REFRESHES) {
       setRefreshLimitReached(true);
-      setError("QR refresh limit reached. Generate a new transfer.");
+      setError('QR refresh limit reached. Generate a new transfer.');
       return;
     }
 
@@ -266,7 +279,7 @@ export function useEncryptAndSend(stateMachine) {
       });
       if (res && res._limited) {
         setRefreshLimitReached(true);
-        setError("QR refresh limit reached. Generate a new transfer.");
+        setError('QR refresh limit reached. Generate a new transfer.');
         return;
       }
       setRefreshCount(res.refresh_count);
@@ -274,21 +287,21 @@ export function useEncryptAndSend(stateMachine) {
         setRefreshLimitReached(true);
       }
     } catch (err) {
-      console.warn("QR refresh network error:", err);
+      console.warn('QR refresh network error:', err);
     } finally {
       setIsRefreshingToken(false);
     }
   }, [result, isRefreshingToken, refreshLimitReached, refreshCount]);
 
   const resetSendState = useCallback(() => {
+    abortActiveUpload();
     setProgress(null);
     setResult(null);
     setShareUrl('');
-    setStegoSkipped(false);
     setRefreshCount(0);
     setRefreshLimitReached(false);
     setError(null);
-  }, []);
+  }, [abortActiveUpload]);
 
   const cancelTransfer = useCallback(async () => {
     if (!result?.fileId) return false;
@@ -305,7 +318,6 @@ export function useEncryptAndSend(stateMachine) {
     try {
       await api.deleteFile(result.fileId, ownerToken);
     } catch (err) {
-      // Treat 404 (already expired or purged) as successfully removed from server
       if (err.status !== 404) {
         setError(err.status === 403
           ? 'Could not cancel this transfer from this browser tab.'
@@ -327,7 +339,6 @@ export function useEncryptAndSend(stateMachine) {
     progress,
     result,
     shareUrl,
-    stegoSkipped,
     refreshCount,
     isRefreshingToken,
     refreshLimitReached,
@@ -335,6 +346,7 @@ export function useEncryptAndSend(stateMachine) {
     sendFiles,
     refreshQRToken,
     cancelTransfer,
+    abortActiveUpload,
     resetSendState
   };
 }

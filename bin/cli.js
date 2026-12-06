@@ -19,11 +19,25 @@ const child = spawn(pythonCmd, [entryScript, ...args], {
   stdio: 'inherit'
 });
 
+const forwardSignal = (sig) => {
+  if (!child.killed) {
+    try {
+      child.kill(sig);
+    } catch (_) {}
+  }
+};
+
+process.on('SIGINT', () => forwardSignal('SIGINT'));
+process.on('SIGTERM', () => forwardSignal('SIGTERM'));
+
 child.on('error', (err) => {
   console.error(`Failed to start FileShare server (${pythonCmd}):`, err.message);
   process.exit(1);
 });
 
-child.on('exit', (code) => {
-  process.exit(code ?? 0);
+child.on('exit', (code, signal) => {
+  if (code !== null) {
+    process.exit(code);
+  }
+  process.exit(signal ? 1 : 0);
 });

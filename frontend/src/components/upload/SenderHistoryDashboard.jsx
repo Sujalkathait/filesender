@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { formatBytes } from '../../utils/format';
 import { copyToClipboard } from '../../utils/clipboard';
+import { formatCountdownClock } from '../../utils/expiry';
 import { api } from '../../services/api';
 import { getSenderHistory, removeTransferFromHistory, updateTransferInHistory, clearAllTransferHistory } from '../../services/transferHistory';
 
@@ -168,13 +169,11 @@ export function SenderHistoryDashboard({ onSelectTransferForQR, activeTransferId
   }
 
   const formatRemainingTime = (expiresAt) => {
-    if (!expiresAt) return 'No expiry set';
+    if (!expiresAt) return 'Expired';
     const diff = new Date(expiresAt).getTime() - now;
     if (diff <= 0) return 'Expired';
-    const totalSecs = Math.floor(diff / 1000);
-    const mins = Math.floor(totalSecs / 60);
-    const secs = totalSecs % 60;
-    return `${mins}m ${secs < 10 ? '0' : ''}${secs}s remaining`;
+    const totalSecs = Math.ceil(diff / 1000);
+    return `${formatCountdownClock(totalSecs)} left`;
   };
 
   const usedBytes = userStorage ? Number(userStorage.used_bytes || 0) : 0;

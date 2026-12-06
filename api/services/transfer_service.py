@@ -19,7 +19,10 @@ from api.config import (
     MAX_FILE_SIZE, PER_USER_MAX_STORAGE, MAX_SYSTEM_STORAGE, MAX_SYSTEM_USERS,
     MAX_FILES_PER_TRANSFER, MAX_REFRESHES_PER_SESSION, MAX_PREVIEWS_PER_FILE, DEFAULT_MAX_DOWNLOADS
 )
-from api.utils import generate_id, generate_owner_token, hash_token, tokens_match, proofs_match, get_utc_now, get_utc_now_iso, is_expired
+from api.utils import (
+    generate_id, generate_owner_token, hash_token, tokens_match,
+    proofs_match, get_utc_now, get_utc_now_iso, parse_iso_datetime, is_expired
+)
 from api.errors import ApiError, NotFoundError, GoneError, ConflictError, ForbiddenError, ValidationError, PayloadTooLargeError
 
 MAX_ALLOWED_ENCRYPTED = MAX_FILE_SIZE + 64 * 1024 * 1024  # 1 GB + overhead
@@ -218,8 +221,8 @@ class TransferService:
 
         now_utc = get_utc_now()
         created_at_iso = now_utc.isoformat()
-        expires_at = now_utc + timedelta(seconds=form_data["expiry_seconds"])
-        expires_at_iso = expires_at.isoformat()
+        expiry_secs = form_data.get("expiry_seconds") or 0
+        expires_at_iso = (now_utc + timedelta(seconds=expiry_secs)).isoformat() if expiry_secs > 0 else None
         effective_max_downloads = max_downloads
 
         conn = self.db.get_connection()
@@ -259,6 +262,12 @@ class TransferService:
             "createdAt": created_at_iso,
             "expires_at": expires_at_iso,
             "expiresAt": expires_at_iso,
+            "server_now": created_at_iso,
+            "serverNow": created_at_iso,
+            "expiry_seconds": expiry_secs,
+            "expirySeconds": expiry_secs,
+            "remaining_seconds": expiry_secs,
+            "remainingSeconds": expiry_secs,
             "download_count": 0,
             "downloadCount": 0,
             "max_downloads": effective_max_downloads,
@@ -311,8 +320,8 @@ class TransferService:
         owner_token = generate_owner_token()
         now_utc = get_utc_now()
         created_at_iso = now_utc.isoformat()
-        expires_at = now_utc + timedelta(seconds=form_data["expiry_seconds"])
-        expires_at_iso = expires_at.isoformat()
+        expiry_secs = form_data.get("expiry_seconds") or 0
+        expires_at_iso = (now_utc + timedelta(seconds=expiry_secs)).isoformat() if expiry_secs > 0 else None
         effective_max_downloads = max_downloads
 
         conn = self.db.get_connection()
@@ -346,6 +355,12 @@ class TransferService:
             "createdAt": created_at_iso,
             "expires_at": expires_at_iso,
             "expiresAt": expires_at_iso,
+            "server_now": created_at_iso,
+            "serverNow": created_at_iso,
+            "expiry_seconds": expiry_secs,
+            "expirySeconds": expiry_secs,
+            "remaining_seconds": expiry_secs,
+            "remainingSeconds": expiry_secs,
             "download_count": 0,
             "downloadCount": 0,
             "max_downloads": effective_max_downloads,
@@ -429,6 +444,12 @@ class TransferService:
             max_d = row["max_downloads"]
             dl_count = row["download_count"] or 0
             downloads_remaining = max(0, max_d - dl_count) if (max_d is not None and max_d > 0) else None
+            now_utc = get_utc_now()
+            now_iso = now_utc.isoformat()
+            created_dt = parse_iso_datetime(row["created_at"])
+            expires_dt = parse_iso_datetime(row["expires_at"])
+            expiry_secs = max(0, int(round((expires_dt - created_dt).total_seconds()))) if (created_dt and expires_dt) else 0
+            remaining_secs = max(0.0, (expires_dt - now_utc).total_seconds()) if expires_dt else 0.0
 
             return {
                 "file_id": file_id,
@@ -438,6 +459,12 @@ class TransferService:
                 "createdAt": row["created_at"],
                 "expires_at": row["expires_at"],
                 "expiresAt": row["expires_at"],
+                "server_now": now_iso,
+                "serverNow": now_iso,
+                "expiry_seconds": expiry_secs,
+                "expirySeconds": expiry_secs,
+                "remaining_seconds": remaining_secs,
+                "remainingSeconds": remaining_secs,
                 "download_count": dl_count,
                 "downloadCount": dl_count,
                 "max_downloads": max_d,
@@ -548,9 +575,6 @@ class TransferService:
             if not row:
                 raise NotFoundError("File not found or unauthorized")
 
-            if is_expired(row["expires_at"]):
-                raise GoneError("This file is no longer available because the sharing time limit has expired.")
-
             if row["status"] == "burned":
                 if bool(row["burn_on_read"]):
                     raise GoneError("This file is no longer available. It was protected with Burn After Read and has self-destructed.")
@@ -563,6 +587,9 @@ class TransferService:
             if row["max_downloads"] > 0 and row["download_count"] >= row["max_downloads"]:
                 raise GoneError("The download limit has been reached. This file is no longer available.")
 
+            if is_expired(row["expires_at"]):
+                raise GoneError("This file is no longer available because the sharing time limit has expired.")
+
             self._require_access_proof(conn, row["id"], row, proof)
 
             downloads_remaining = None
@@ -572,6 +599,13 @@ class TransferService:
             cur_p = int(row["preview_count"] or 0)
             max_p = int(row["max_previews"] or MAX_PREVIEWS_PER_FILE) if ("max_previews" in row.keys() and row["max_previews"] is not None) else MAX_PREVIEWS_PER_FILE
             previews_remaining = max(0, max_p - cur_p)
+
+            now_utc = get_utc_now()
+            now_iso = now_utc.isoformat()
+            created_dt = parse_iso_datetime(row["created_at"])
+            expires_dt = parse_iso_datetime(row["expires_at"])
+            expiry_secs = max(0, int(round((expires_dt - created_dt).total_seconds()))) if (created_dt and expires_dt) else 0
+            remaining_secs = max(0.0, (expires_dt - now_utc).total_seconds()) if expires_dt else 0.0
 
             return {
                 "id": row["id"],
@@ -584,6 +618,12 @@ class TransferService:
                 "createdAt": row["created_at"],
                 "expires_at": row["expires_at"],
                 "expiresAt": row["expires_at"],
+                "server_now": now_iso,
+                "serverNow": now_iso,
+                "expiry_seconds": expiry_secs,
+                "expirySeconds": expiry_secs,
+                "remaining_seconds": remaining_secs,
+                "remainingSeconds": remaining_secs,
                 "download_count": row["download_count"],
                 "downloadCount": row["download_count"],
                 "max_downloads": row["max_downloads"],
@@ -626,9 +666,6 @@ class TransferService:
             if not row:
                 raise NotFoundError("File not found or unauthorized")
 
-            if is_expired(row["expires_at"]):
-                raise GoneError("This file is no longer available because the sharing time limit has expired.")
-
             if row["status"] == "burned":
                 if bool(row["burn_on_read"]):
                     raise GoneError("This file is no longer available. It was protected with Burn After Read and has self-destructed.")
@@ -640,6 +677,9 @@ class TransferService:
 
             if row["max_downloads"] > 0 and row["download_count"] >= row["max_downloads"]:
                 raise GoneError("The download limit has been reached. This file is no longer available.")
+
+            if is_expired(row["expires_at"]):
+                raise GoneError("This file is no longer available because the sharing time limit has expired.")
 
             self._require_access_proof(conn, row["id"], row, proof)
 

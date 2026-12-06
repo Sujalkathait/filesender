@@ -1,21 +1,13 @@
 import React from 'react';
 import {
-  Check,
-  FolderDown,
-  Eye,
-  Download,
-  Flame,
-  RotateCcw,
-  FileText,
-  Archive,
-  Info
+  Check, Eye, Download, Flame, RotateCcw, FileText, Archive
 } from 'lucide-react';
 import { formatBytes } from '../../utils/format';
 import { FileCategoryIcon } from '../common/FileCategoryIcon';
 
 /**
  * DecryptedFilesList Component
- * Primary Responsibility: Render decrypted file items, bundle list with download-all and per-item download/preview buttons.
+ * Clean decrypted summary with single-file or multi-file ZIP save and Burn-after-read confirmation.
  */
 export function DecryptedFilesList({
   decryptedFiles,
@@ -30,34 +22,17 @@ export function DecryptedFilesList({
   return (
     <div className="success-section animate-in">
       <div className="success-icon-container">
-        <Check size={28} />
+        <Check size={26} />
       </div>
-      <h3>Transfer Decrypted Successfully</h3>
+      <h3>Transfer Decrypted</h3>
 
-      {/* Multi-File Bundle List */}
       {decryptedFiles.length > 1 ? (
         <div className="unpacked-files-container">
           <div className="unpacked-header">
-            <h4 className="unpacked-title">
-              Files in Transfer ({decryptedFiles.length})
-            </h4>
-            <button
-              className="btn btn-primary btn-sm"
-              onClick={onDownloadAllFiles}
-            >
-              <Archive size={14} /> Download as ZIP ({decryptedFiles.length} files)
+            <h4 className="unpacked-title">Files ({decryptedFiles.length})</h4>
+            <button type="button" className="btn btn-primary btn-sm" onClick={onDownloadAllFiles}>
+              <Archive size={14} /> Save All (.zip)
             </button>
-          </div>
-
-          {/* ZIP info notice */}
-          <div className="zip-info-notice" style={{
-            display: 'flex', alignItems: 'center', gap: 8,
-            background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)',
-            borderRadius: 'var(--radius-md)', padding: '8px 12px',
-            fontSize: '0.78rem', color: 'var(--fg-muted)', marginBottom: 8
-          }}>
-            <Archive size={13} style={{ flexShrink: 0, color: 'var(--accent)' }} />
-            <span>All files will be packaged into a single <strong>.zip</strong> archive. You can also download files individually below.</span>
           </div>
 
           <div className="unpacked-files-list">
@@ -65,7 +40,7 @@ export function DecryptedFilesList({
               <div key={idx} className="file-item">
                 <div className="file-item-left">
                   <div className="file-icon file-icon--success">
-                    <FileCategoryIcon fileName={file.name} mimeType={file.type} size={20} />
+                    <FileCategoryIcon fileName={file.name} mimeType={file.type} size={18} />
                   </div>
                   <div style={{ minWidth: 0 }}>
                     <div className="file-item-name">{file.name}</div>
@@ -75,18 +50,20 @@ export function DecryptedFilesList({
 
                 <div className="file-row-actions">
                   <button
+                    type="button"
                     className="btn btn-secondary btn-sm"
                     onClick={() => onOpenPreview(file, idx)}
-                    title="Preview this file"
+                    aria-label={`Preview ${file.name}`}
                   >
-                    <Eye size={13} /> Preview
+                    <Eye size={13} />
                   </button>
                   <button
+                    type="button"
                     className="btn btn-primary btn-sm"
                     onClick={() => onDownloadSingleFile(file)}
-                    title="Download this file individually"
+                    aria-label={`Save ${file.name}`}
                   >
-                    <Download size={13} /> Save Only This
+                    <Download size={13} /> Save
                   </button>
                 </div>
               </div>
@@ -99,7 +76,7 @@ export function DecryptedFilesList({
             <div className="file-icon file-icon--success">
               <FileText size={18} />
             </div>
-            <div>
+            <div style={{ minWidth: 0 }}>
               <strong className="success-file-name">
                 {decryptedFiles[0]?.name || fileInfo?.original_name}
               </strong>
@@ -113,12 +90,10 @@ export function DecryptedFilesList({
 
       {isBurned && (
         <div className="burn-banner">
-          <Flame size={20} className="burn-icon" />
+          <Flame size={18} className="burn-icon" />
           <div>
-            <strong className="burn-title">File Self-Destructed &amp; Purged!</strong>
-            <p className="burn-copy">
-              The server permanently deleted this file after your download.
-            </p>
+            <strong className="burn-title">Burn After Read Complete</strong>
+            <span className="burn-copy">Permanently deleted after transfer completion.</span>
           </div>
         </div>
       )}
@@ -129,11 +104,11 @@ export function DecryptedFilesList({
           download={decryptedFiles[0]?.name || fileInfo?.original_name}
           className="btn btn-primary btn-lg full-width success-download-link"
         >
-          <Download size={18} /> Save File to Downloads
+          <Download size={17} /> Save Again
         </a>
       )}
 
-      <button className="btn btn-secondary button-block" onClick={onNewSearch}>
+      <button type="button" className="btn btn-secondary button-block" onClick={onNewSearch}>
         <RotateCcw size={15} /> Receive Another File
       </button>
     </div>

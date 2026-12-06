@@ -21,18 +21,22 @@ export function FilePreviewModal({
 }) {
   useEffect(() => {
     if (!isOpen) return undefined;
+    document.body.classList.add('body-scroll-locked');
     const onKey = (e) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      document.body.classList.remove('body-scroll-locked');
+      window.removeEventListener('keydown', onKey);
+    };
   }, [isOpen, onClose]);
 
   if (!isOpen || !activePreviewItem) return null;
 
   return (
-    <div className="preview-overlay" role="dialog" aria-modal="true" aria-label="File Preview">
-      <div className="preview-modal">
+    <div className="preview-overlay" role="dialog" aria-modal="true" aria-label="File Preview" onClick={onClose}>
+      <div className="preview-modal" onClick={(e) => e.stopPropagation()}>
         <div className="preview-header">
           <h3>
             <FileCategoryIcon category={activePreviewItem.category} size={20} />

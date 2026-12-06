@@ -98,10 +98,11 @@ MAX_FILES_PER_TRANSFER = _get_int_env("MAX_FILES_PER_TRANSFER", 20)  # Maximum 2
 MAX_REFRESHES_PER_SESSION = _get_int_env("MAX_REFRESHES_PER_SESSION", 5)
 MAX_PREVIEWS_PER_FILE = _get_int_env("MAX_PREVIEWS_PER_FILE", 2)  # Max 2 Views in browser memory
 DEFAULT_MAX_DOWNLOADS = _get_int_env("DEFAULT_MAX_DOWNLOADS", 10)  # Max 10 Saves to disk
-MAX_EXPIRY_HOURS = 24.0  # 24 hours maximum cap
-DEFAULT_EXPIRY_SECONDS = 1200  # 1200 seconds (20 min) default auto-wipe
-DEFAULT_P2P_ROOM_TTL_SECONDS = _get_int_env("DEFAULT_P2P_ROOM_TTL_SECONDS", 0)
-MAX_P2P_ROOM_TTL_SECONDS = _get_int_env("MAX_P2P_ROOM_TTL_SECONDS", 86400)
+MAX_EXPIRY_HOURS = 0.05  # 3 minutes (180 seconds) maximum cap
+ALLOWED_EXPIRY_SECONDS = (15, 30, 45, 54, 60, 120, 180)
+DEFAULT_EXPIRY_SECONDS = 60  # 60 seconds (1 min)
+DEFAULT_P2P_ROOM_TTL_SECONDS = _get_int_env("DEFAULT_P2P_ROOM_TTL_SECONDS", 60)
+MAX_P2P_ROOM_TTL_SECONDS = _get_int_env("MAX_P2P_ROOM_TTL_SECONDS", 180)
 
 # ─── Background Cleanup & Storage Management ────────────────────────────────
 CLEANUP_INTERVAL_SECONDS = _get_int_env("CLEANUP_INTERVAL_SECONDS", 15)  # 15s fast sweep

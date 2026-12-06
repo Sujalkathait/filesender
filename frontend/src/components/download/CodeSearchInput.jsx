@@ -1,29 +1,45 @@
 import React from 'react';
-import { Copy, Key } from 'lucide-react';
+import { Copy, Key, QrCode } from 'lucide-react';
+import { parseTransferCode } from '../../crypto';
 import { InputOTP, InputOTPGroup, InputOTPSlot } from '../ui/input-otp';
 import { Spinner } from '../ui/spinner';
 
 /**
  * CodeSearchInput Component
- * Primary Responsibility: Handle user input for 6-digit OTP transfer codes, clipboard paste, and connect submit.
+ * 6-digit OTP input with full-URL/prefix paste parsing, clipboard paste, and QR scanner trigger.
  */
 export function CodeSearchInput({
   codeInput,
   onChangeCodeInput,
   onSearchCode,
   onPasteClipboard,
+  onOpenScanner,
   isLoading,
   isDecrypting
 }) {
+  const handleOtpPaste = (e) => {
+    const pasted = e.clipboardData?.getData('text');
+    if (!pasted) return;
+    const parsed = parseTransferCode(pasted.trim());
+    if (parsed.valid && parsed.fileId) {
+      e.preventDefault();
+      const displayCode = parsed.fileId.toUpperCase();
+      onChangeCodeInput(displayCode);
+      onSearchCode(pasted.trim(), parsed.key);
+    }
+  };
+
   return (
-    <div className="download-input" role="search" style={{ flexDirection: 'column', gap: '24px', alignItems: 'center' }}>
-      <div style={{ display: 'flex', justifyContent: 'center', width: '100%' }}>
-        <InputOTP 
-          maxLength={6} 
-          value={codeInput.slice(0, 6)} 
+    <div className="download-input" role="search">
+      <div className="download-otp-wrap" onPaste={handleOtpPaste}>
+        <InputOTP
+          maxLength={6}
+          value={codeInput.slice(0, 6)}
           onChange={(val) => onChangeCodeInput(val.toUpperCase())}
-          onComplete={onSearchCode}
+          onComplete={(val) => onSearchCode(val)}
           disabled={isLoading || isDecrypting}
+          inputMode="numeric"
+          autoComplete="one-time-code"
         >
           <InputOTPGroup>
             <InputOTPSlot index={0} />
@@ -35,17 +51,30 @@ export function CodeSearchInput({
           </InputOTPGroup>
         </InputOTP>
       </div>
-      <div className="download-input-actions" style={{ display: 'flex', gap: '8px' }}>
+
+      <div className="download-input-actions">
         <button
           type="button"
           className="btn btn-secondary btn-sm"
           onClick={onPasteClipboard}
-          title="Paste transfer code from clipboard"
           disabled={isLoading || isDecrypting}
           aria-label="Paste from clipboard"
         >
-          <Copy size={14} className="mr-2" /> Paste
+          <Copy size={14} /> Paste
         </button>
+
+        {onOpenScanner && (
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={onOpenScanner}
+            disabled={isLoading || isDecrypting}
+            aria-label="Scan QR code"
+          >
+            <QrCode size={14} /> Scan QR
+          </button>
+        )}
+
         <button
           type="button"
           className="btn btn-primary btn-sm"
@@ -56,11 +85,11 @@ export function CodeSearchInput({
         >
           {isLoading ? (
             <>
-              <Spinner size={15} className="mr-2" /> Connecting...
+              <Spinner size={14} /> Connecting...
             </>
           ) : (
             <>
-              <Key size={15} className="mr-2" /> Connect &amp; Receive
+              <Key size={14} /> Connect
             </>
           )}
         </button>

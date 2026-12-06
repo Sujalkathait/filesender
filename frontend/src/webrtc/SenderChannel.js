@@ -1,16 +1,15 @@
 /**
- * FileShare WebRTC Sender Channel with Smart Optimization & Dynamic Backpressure
+ * FileNexa WebRTC Sender Channel with Smart Optimization, Backpressure & Resume
  *
  * Handles streaming binary transmission over WebRTC DataChannel with:
  * - Dynamic backpressure flow control via bufferedAmountLowThreshold
- * - Configurable Chunk Parallelism (up to 3 in-flight chunks)
- * - Single-chunk recovery without full file retransmission
- * - Transfer state preservation and resume support
- * - Dynamic congestion avoidance
+ * - Configurable Chunk Parallelism and automatic downgrade on retries
+ * - Single-chunk / single-batch selective recovery without full file restarts
+ * - Resumable transfer support across reconnects (skipping confirmed batches)
+ * - Smoothed speed & ETA metrics
  */
 
-import { StreamBatchSender, CHUNK_SIZE } from '../chunkManager.js';
-import { SmartTransferOptimizer } from '../services/smartTransferOptimizer.js';
+import { StreamBatchSender } from '../chunkManager.js';
 import {
   buildLogicalPacket,
   splitPacketIntoFrames,
@@ -66,6 +65,10 @@ export class SenderChannel {
 
     this.isPaused = false;
     this.isCancelled = false;
+    this.isCompleted = false;
+    this.isSending = false;
+    this.sentBatches = new Set();
+
     this.startTime = 0;
     this.lastSpeedCheckTime = 0;
     this.lastSpeedCheckBytes = 0;
@@ -76,6 +79,18 @@ export class SenderChannel {
     }
   }
 
+  attachDataChannel(newChannel, maxFrameSize = null) {
+    this.dataChannel = newChannel;
+    if (maxFrameSize) {
+      this.maxFrameSize = maxFrameSize;
+    }
+    if (this.dataChannel) {
+      try {
+        this.dataChannel.bufferedAmountLowThreshold = this.bufferThreshold;
+      } catch (_) {}
+    }
+  }
+
   async handleControlMessage(msg) {
     if (!msg || typeof msg !== 'object') return;
     if (msg.type === 'RETRY_CHUNK' && typeof msg.chunkIndex === 'number') {
@@ -83,7 +98,14 @@ export class SenderChannel {
     } else if (msg.type === 'RETRY_BATCH' && typeof msg.batchIndex === 'number') {
       await this.retransmitBatch(msg.batchIndex);
     } else if (msg.type === 'REQUEST_RESUME') {
-      await this.handleResumeRequest(msg.missingChunks || msg.missingBatches);
+      const missing = Array.isArray(msg.missingBatches)
+        ? msg.missingBatches
+        : (Array.isArray(msg.missingChunks) ? msg.missingChunks : null);
+      await this.handleResumeRequest(missing, msg.receivedBatches);
+    } else if (msg.type === 'TRANSFER_VERIFIED') {
+      this.isCompleted = true;
+      this.onStatus?.('Transfer verified and delivered!');
+      this.onComplete?.({ verified: true });
     } else if (msg.type === 'CANCEL') {
       this.cancel();
     }
@@ -104,40 +126,59 @@ export class SenderChannel {
   /**
    * Wait for DataChannel buffer to drain below threshold (Backpressure Flow Control)
    */
-  async waitForBufferDrain() {
+  async waitForBufferDrain(targetThreshold = this.bufferThreshold) {
     if (!this.dataChannel || this.dataChannel.readyState !== 'open') {
       throw new Error('DataChannel is not open');
     }
 
-    if (this.dataChannel.bufferedAmount > this.bufferThreshold) {
+    if (this.dataChannel.bufferedAmount > targetThreshold) {
       if (this.activeParallelism > 1 && this.dataChannel.bufferedAmount > this.bufferThreshold * 2) {
         this.activeParallelism = Math.max(1, this.activeParallelism - 1);
       }
 
       await new Promise((resolve, reject) => {
+        let settled = false;
+        let pollId = null;
         const cleanup = () => {
-          this.dataChannel.removeEventListener('bufferedamountlow', onLow);
-          this.dataChannel.removeEventListener('close', onClose);
-          this.dataChannel.removeEventListener('error', onError);
+          if (pollId) clearInterval(pollId);
+          try {
+            this.dataChannel?.removeEventListener('bufferedamountlow', onLow);
+            this.dataChannel?.removeEventListener('close', onClose);
+            this.dataChannel?.removeEventListener('error', onError);
+          } catch (_) {}
+        };
+        const finish = (fn, arg) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          fn(arg);
         };
         const onLow = () => {
-          cleanup();
-          resolve();
+          if (!this.dataChannel || this.dataChannel.bufferedAmount <= targetThreshold) {
+            finish(resolve);
+          }
         };
-        const onClose = () => {
-          cleanup();
-          reject(new Error('DataChannel closed during transfer'));
-        };
-        const onError = () => {
-          cleanup();
-          reject(new Error('DataChannel error during transfer'));
-        };
+        const onClose = () => finish(reject, new Error('DataChannel closed during transfer'));
+        const onError = () => finish(reject, new Error('DataChannel error during transfer'));
+
+        try {
+          this.dataChannel.bufferedAmountLowThreshold = targetThreshold;
+        } catch (_) {}
         this.dataChannel.addEventListener('bufferedamountlow', onLow);
         this.dataChannel.addEventListener('close', onClose);
         this.dataChannel.addEventListener('error', onError);
-        if (this.dataChannel.bufferedAmount <= this.bufferThreshold) {
-          cleanup();
-          resolve();
+
+        // Safety poll in case browser misses bufferedamountlow at targetThreshold === 0
+        pollId = setInterval(() => {
+          if (!this.dataChannel || this.dataChannel.readyState !== 'open') {
+            finish(reject, new Error('DataChannel closed during transfer'));
+          } else if (this.dataChannel.bufferedAmount <= targetThreshold) {
+            finish(resolve);
+          }
+        }, 60);
+
+        if (this.dataChannel.bufferedAmount <= targetThreshold) {
+          finish(resolve);
         }
       });
     }
@@ -156,54 +197,72 @@ export class SenderChannel {
     }
   }
 
-  async startSending() {
-    if (!this.dataChannel || this.dataChannel.readyState !== 'open') return;
-    if (this.isPaused || this.isCancelled) return;
+  async _sendBatchObject(batch) {
+    await this.sendPacket({
+      type: 'BATCH_DATA',
+      transferId: batch.transferId,
+      fileId: batch.fileId,
+      fileName: batch.fileName,
+      fileSize: batch.fileSize,
+      batchIndex: batch.batchIndex,
+      totalBatches: batch.totalBatches,
+      startChunk: batch.startChunk,
+      endChunk: batch.endChunk,
+      totalChunks: batch.totalChunks,
+      chunkSize: batch.chunkSize,
+      chunkChecksums: batch.chunkChecksums,
+      batchChecksum: batch.batchChecksum,
+      mode: this.plan.mode,
+      bufferLevel: this.plan.bufferLevel,
+      maxParallelism: this.plan.maxParallelism,
+      isSmartOptimized: this.plan.isSmartOptimized
+    }, batch.data);
+    this.sentBatches.add(batch.batchIndex);
+  }
 
+  async _emitTransferComplete() {
+    if (this.isCancelled || !this.dataChannel || this.dataChannel.readyState !== 'open') return;
+    await this.waitForBufferDrain(0);
+    if (this.isCancelled || !this.dataChannel || this.dataChannel.readyState !== 'open') return;
+    this.dataChannel.send(JSON.stringify({
+      type: 'TRANSFER_COMPLETE',
+      fileId: this.fileId,
+      fileName: this.file.name,
+      totalBatches: this.plan.totalBatches,
+      totalChunks: this.plan.totalChunks
+    }));
+    this.onStatus?.('All chunks streamed! Verifying integrity with receiver...');
+    this.onComplete?.({ verified: false });
+  }
+
+  async startSending({ skipBatches = null } = {}) {
+    if (!this.dataChannel || this.dataChannel.readyState !== 'open') return;
+    if (this.isPaused || this.isCancelled || this.isSending) return;
+
+    this.isSending = true;
     this.startTime = Date.now();
     this.lastSpeedCheckTime = Date.now();
     this.lastSpeedCheckBytes = 0;
 
-    this.dataChannel.bufferedAmountLowThreshold = this.bufferThreshold;
+    try {
+      this.dataChannel.bufferedAmountLowThreshold = this.bufferThreshold;
+    } catch (_) {}
 
     try {
-      for await (const batch of this.streamSender.streamBatches()) {
+      for await (const batch of this.streamSender.streamBatches(skipBatches)) {
         if (this.isCancelled) break;
-
-        await this.sendPacket({
-          type: 'BATCH_DATA',
-          transferId: batch.transferId,
-          fileId: batch.fileId,
-          fileName: batch.fileName,
-          fileSize: batch.fileSize,
-          batchIndex: batch.batchIndex,
-          totalBatches: batch.totalBatches,
-          startChunk: batch.startChunk,
-          endChunk: batch.endChunk,
-          totalChunks: batch.totalChunks,
-          chunkSize: batch.chunkSize,
-          chunkChecksums: batch.chunkChecksums,
-          batchChecksum: batch.batchChecksum,
-          mode: this.plan.mode,
-          bufferLevel: this.plan.bufferLevel,
-          maxParallelism: this.plan.maxParallelism,
-          isSmartOptimized: this.plan.isSmartOptimized
-        }, batch.data);
+        await this._sendBatchObject(batch);
       }
 
       if (!this.isCancelled) {
-        this.dataChannel.send(JSON.stringify({
-          type: 'TRANSFER_COMPLETE',
-          fileId: this.fileId,
-          fileName: this.file.name,
-          totalBatches: this.plan.totalBatches,
-          totalChunks: this.plan.totalChunks
-        }));
-        this.onStatus?.('All chunks streamed and sent successfully!');
-        this.onComplete?.();
+        await this._emitTransferComplete();
       }
     } catch (err) {
-      this.onError?.(`Transmission failed: ${err.message}`);
+      if (!this.isCancelled) {
+        this.onError?.(`Transmission interrupted: ${err.message}`);
+      }
+    } finally {
+      this.isSending = false;
     }
   }
 
@@ -211,11 +270,11 @@ export class SenderChannel {
    * Handle single chunk retry request from receiver
    */
   async handleChunkRetryRequest(chunkIndex) {
-    if (!this.dataChannel || this.dataChannel.readyState !== 'open') return;
+    if (!this.dataChannel || this.dataChannel.readyState !== 'open' || this.isCancelled) return;
 
     this.consecutiveRetries++;
     if (this.consecutiveRetries > 2 && this.activeParallelism > 1) {
-      this.activeParallelism = 1; // Demote concurrency on instability
+      this.activeParallelism = 1;
     }
 
     try {
@@ -242,7 +301,7 @@ export class SenderChannel {
    * Retransmit batch without restarting file
    */
   async retransmitBatch(batchIndex) {
-    if (!this.dataChannel || this.dataChannel.readyState !== 'open') return;
+    if (!this.dataChannel || this.dataChannel.readyState !== 'open' || this.isCancelled) return;
     this.onStatus?.(`Retransmitting batch ${batchIndex + 1}/${this.plan.totalBatches}...`);
 
     this.consecutiveRetries++;
@@ -254,11 +313,17 @@ export class SenderChannel {
       const batch = await this.streamSender.processBatch(batchIndex);
       await this.sendPacket({
         type: 'BATCH_RETRY',
+        transferId: batch.transferId,
+        fileId: batch.fileId,
+        fileName: batch.fileName,
+        fileSize: batch.fileSize,
         batchIndex: batch.batchIndex,
         totalBatches: batch.totalBatches,
         startChunk: batch.startChunk,
         endChunk: batch.endChunk,
+        totalChunks: batch.totalChunks,
         chunkSize: batch.chunkSize,
+        chunkChecksums: batch.chunkChecksums,
         batchChecksum: batch.batchChecksum
       }, batch.data);
     } catch (err) {
@@ -267,15 +332,68 @@ export class SenderChannel {
   }
 
   /**
-   * Handle resume request: retransmits only specified missing chunks
+   * Handle resume request: retransmits only specified missing batches and completes cleanly.
    */
-  async handleResumeRequest(missingItems) {
-    if (!Array.isArray(missingItems) || missingItems.length === 0) return;
-    this.onStatus?.(`Resuming transfer: sending ${missingItems.length} missing items...`);
+  async handleResumeRequest(missingItems, receivedBatches = null) {
+    if (this.isCancelled || this.isCompleted) return;
+    if (!this.dataChannel || this.dataChannel.readyState !== 'open') return;
 
-    for (const itemIndex of missingItems) {
-      if (this.isCancelled) break;
-      await this.retransmitBatch(itemIndex);
+    this.isPaused = false;
+    this.streamSender.resume();
+
+    const missing = Array.isArray(missingItems) ? missingItems : [];
+    if (missing.length === 0 && Array.isArray(receivedBatches)) {
+      const receivedSet = new Set(receivedBatches);
+      for (let b = 0; b < this.plan.totalBatches; b++) {
+        if (!receivedSet.has(b)) missing.push(b);
+      }
+    }
+
+    if (missing.length === 0) {
+      await this._emitTransferComplete();
+      return;
+    }
+
+    if (this.isSending) return;
+    this.isSending = true;
+
+    try {
+      const total = this.plan.totalBatches;
+      const doneAlready = Math.max(0, total - missing.length);
+      this.onStatus?.(`Resuming transfer (${doneAlready}/${total} batches verified)...`);
+
+      for (let idx = 0; idx < missing.length; idx++) {
+        if (this.isCancelled) break;
+        const itemIndex = missing[idx];
+        await this.retransmitBatch(itemIndex);
+        const completedBatches = doneAlready + idx + 1;
+        const bytesProcessed = Math.min(this.file.size, completedBatches * this.plan.batchSize);
+        const percent = this.file.size > 0
+          ? Math.min(100, Math.round((bytesProcessed / this.file.size) * 100))
+          : 100;
+        this.handleSenderProgress({
+          percent,
+          currentBatch: completedBatches,
+          totalBatches: total,
+          currentChunk: Math.min(this.plan.totalChunks, completedBatches * this.plan.chunksPerBatch),
+          totalChunks: this.plan.totalChunks,
+          bytesProcessed,
+          totalBytes: this.file.size,
+          chunkSize: this.plan.chunkSize,
+          mode: this.plan.mode,
+          isSmartOptimized: this.plan.isSmartOptimized
+        });
+      }
+
+      if (!this.isCancelled) {
+        await this._emitTransferComplete();
+      }
+    } catch (err) {
+      if (!this.isCancelled) {
+        this.onError?.(`Resume transmission failed: ${err.message}`);
+      }
+    } finally {
+      this.isSending = false;
     }
   }
 
@@ -283,9 +401,12 @@ export class SenderChannel {
     const now = Date.now();
     const timeDelta = (now - this.lastSpeedCheckTime) / 1000;
 
-    if (timeDelta >= 0.5) {
-      const bytesDelta = bytesProcessed - this.lastSpeedCheckBytes;
-      this.currentSpeed = Math.round(bytesDelta / timeDelta);
+    if (timeDelta >= 0.35) {
+      const bytesDelta = Math.max(0, bytesProcessed - this.lastSpeedCheckBytes);
+      const instantSpeed = bytesDelta / timeDelta;
+      this.currentSpeed = this.currentSpeed > 0
+        ? Math.round(this.currentSpeed * 0.65 + instantSpeed * 0.35)
+        : Math.round(instantSpeed);
       this.lastSpeedCheckTime = now;
       this.lastSpeedCheckBytes = bytesProcessed;
     }
@@ -322,6 +443,7 @@ export class SenderChannel {
 
   cancel() {
     this.isCancelled = true;
+    this.isSending = false;
     this.streamSender.cancel();
     try {
       if (this.dataChannel && this.dataChannel.readyState === 'open') {

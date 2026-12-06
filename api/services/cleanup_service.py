@@ -39,16 +39,34 @@ class CleanupService:
             created_upper_bound = (now_utc - timedelta(hours=24) + timedelta(seconds=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
             def _collect_expired(table: str) -> list[str]:
-                rows = conn.execute(
-                    f"""
-                    SELECT id, expires_at, created_at FROM {table}
-                    WHERE expires_at IS NOT NULL AND expires_at <= ?
-                    UNION
-                    SELECT id, expires_at, created_at FROM {table}
-                    WHERE created_at IS NOT NULL AND created_at <= ?
-                    """,
-                    (exp_upper_bound, created_upper_bound),
-                ).fetchall()
+                extra_where = ""
+                params = [exp_upper_bound, created_upper_bound]
+                if table == "files":
+                    # Never unlink a file currently mid-stream under an active burn-on-read reservation
+                    reserve_cutoff = (now_utc - timedelta(minutes=5)).isoformat()
+                    extra_where = " AND NOT (status = 'reserved' AND reserved_at IS NOT NULL AND reserved_at >= ?)"
+                    params.append(reserve_cutoff)
+                    rows = conn.execute(
+                        f"""
+                        SELECT id, expires_at, created_at FROM {table}
+                        WHERE expires_at IS NOT NULL AND expires_at <= ?{extra_where}
+                        UNION
+                        SELECT id, expires_at, created_at FROM {table}
+                        WHERE created_at IS NOT NULL AND created_at <= ?{extra_where}
+                        """,
+                        (exp_upper_bound, reserve_cutoff, created_upper_bound, reserve_cutoff),
+                    ).fetchall()
+                else:
+                    rows = conn.execute(
+                        f"""
+                        SELECT id, expires_at, created_at FROM {table}
+                        WHERE expires_at IS NOT NULL AND expires_at <= ?
+                        UNION
+                        SELECT id, expires_at, created_at FROM {table}
+                        WHERE created_at IS NOT NULL AND created_at <= ?
+                        """,
+                        tuple(params),
+                    ).fetchall()
                 ids = set()
                 for row in rows:
                     if is_expired(row["expires_at"]):

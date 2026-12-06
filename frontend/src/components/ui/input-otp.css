@@ -1,28 +1,35 @@
 .input-otp-container {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  justify-content: center;
+  gap: 8px;
+  max-width: 100%;
 }
 
 .input-otp-group {
   display: flex;
   align-items: center;
+  max-width: 100%;
 }
 
 .input-otp-slot {
   position: relative;
   display: flex;
-  height: 4rem;
-  width: 3.5rem;
+  height: clamp(2.85rem, 12.5vw, 3.75rem);
+  width: clamp(2.35rem, 12vw, 3.25rem);
   align-items: center;
   justify-content: center;
-  border-y: 1px solid var(--border-strong);
-  border-r: 1px solid var(--border-strong);
-  font-size: 1.5rem;
-  font-weight: 600;
+  border-top: 1px solid var(--border-strong);
+  border-bottom: 1px solid var(--border-strong);
+  border-right: 1px solid var(--border-strong);
+  font-family: var(--font-mono);
+  font-size: clamp(1.1rem, 4.5vw, 1.45rem);
+  font-weight: 700;
   transition: var(--transition-fast);
   background-color: var(--bg-app);
   color: var(--fg-default);
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .input-otp-slot:first-child {
@@ -64,7 +71,6 @@
   50% { opacity: 0; }
 }
 
-/* Specific styling for CodeSearchInput wrapper if needed */
 .download-input .input-otp-container {
   margin: 0 auto;
 }

@@ -21,6 +21,7 @@ export function QRScannerModal({ isOpen, onClose, onCodeDetected }) {
       return undefined;
     }
 
+    document.body.classList.add('body-scroll-locked');
     startCamera();
 
     const onKey = (e) => {
@@ -29,6 +30,7 @@ export function QRScannerModal({ isOpen, onClose, onCodeDetected }) {
     window.addEventListener('keydown', onKey);
 
     return () => {
+      document.body.classList.remove('body-scroll-locked');
       stopCamera();
       window.removeEventListener('keydown', onKey);
     };
@@ -141,8 +143,8 @@ export function QRScannerModal({ isOpen, onClose, onCodeDetected }) {
   if (!isOpen) return null;
 
   return (
-    <div className="preview-overlay" role="dialog" aria-modal="true" aria-label="Scan QR Code">
-      <div className="preview-modal qr-scanner-modal">
+    <div className="preview-overlay" role="dialog" aria-modal="true" aria-label="Scan QR Code" onClick={onClose}>
+      <div className="preview-modal qr-scanner-modal" onClick={(e) => e.stopPropagation()}>
         <div className="preview-header">
           <h3><QrCode size={18} /> Scan Transfer QR Code</h3>
           <button className="preview-close" onClick={onClose} aria-label="Close scanner">

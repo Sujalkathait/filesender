@@ -1,9 +1,10 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Upload, ArrowLeft, Lock, Trash2, History, ShieldCheck, Flame, Radio } from 'lucide-react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Upload, ArrowLeft, Lock, Trash2, Radio } from 'lucide-react';
 import { copyToClipboard } from '../crypto';
 import { TransferStateMachine, TransferState } from '../stateMachine';
 import { detectFileType } from '../utils/fileType';
+import { isValidExpirySeconds } from '../utils/expiry';
 import { useFileUpload } from '../hooks/useFileUpload';
 import { useEncryptAndSend } from '../hooks/useEncryptAndSend';
 import { useP2PSession } from '../hooks/useP2PSession';
@@ -21,38 +22,41 @@ import { FeatureGuideModal } from '../components/upload/FeatureGuideModal';
 import { ShareResultCard } from '../components/upload/ShareResultCard';
 import { SenderHistoryDashboard } from '../components/upload/SenderHistoryDashboard';
 import { QRCodeModal } from '../components/upload/QRCodeModal';
-import { Button } from '../components/ui/button';
 import { Spinner } from '../components/ui/spinner';
 
 /**
  * Upload Page Orchestrator Component
- * Primary Responsibility: Manage state for upload workflows, orchestrating file selection, options, modals, upload progression, and sender history dashboard.
+ * Enforces mandatory expiry selection before sending and orchestrates Cloud Relay / Direct P2P transfers.
  */
 function UploadPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const [stateMachine] = useState(() => new TransferStateMachine(TransferState.IDLE));
-  const [currentState, setCurrentState] = useState(TransferState.IDLE);
   const [statusMessage, setStatusMessage] = useState('Ready');
   const [copied, setCopied] = useState(false);
 
-  // Advanced Details & Custom Settings state
   const [showAdvancedDetails, setShowAdvancedDetails] = useState(false);
   const [showCustomOverride, setShowCustomOverride] = useState(false);
 
-  // Pre-Transfer Confirmation Modal State
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [isTransferring, setIsTransferring] = useState(false);
   const [isCancelling, setIsCancelling] = useState(false);
 
-  // Vault Options
-  const burnOnRead = true; // Always enabled — permanent self-destruct after max downloads
-  const maxDownloads = 10;  // Step 2 allows up to 10 saves before automatic permanent deletion
-  const [expiryHours, setExpiryHours] = useState(1200); // Default: 20 minutes (1200 seconds)
-  const [useP2P, setUseP2P] = useState(false);
+  const burnOnRead = true;
+  const maxDownloads = 1;
+  // Mandatory expiry starts unselected; Send stays disabled until user selects one of 7 valid durations.
+  const [expirySeconds, setExpirySeconds] = useState(null);
+
+  const [useP2P, setUseP2P] = useState(() => {
+    const mode = searchParams.get('mode');
+    return mode === 'p2p' || searchParams.get('nearby') === '1';
+  });
+  const [p2pResult, setP2pResult] = useState(null);
+  const [p2pShareUrl, setP2pShareUrl] = useState('');
+  const [p2pError, setP2pError] = useState(null);
   const [showGuideModal, setShowGuideModal] = useState(false);
   const [qrModalItem, setQrModalItem] = useState(null);
 
-  // Sender File Preview State
   const [previewFile, setPreviewFile] = useState(null);
   const [previewUrl, setPreviewUrl] = useState(null);
   const [previewText, setPreviewText] = useState(null);
@@ -67,7 +71,6 @@ function UploadPage() {
     };
   }, [previewUrl]);
 
-  // Custom Hooks
   const {
     files,
     isDragging,
@@ -93,33 +96,45 @@ function UploadPage() {
     progress,
     result,
     shareUrl,
-    stegoSkipped,
-    refreshCount,
-    isRefreshingToken,
-    refreshLimitReached,
     error: sendError,
     sendFiles,
-    refreshQRToken,
     cancelTransfer,
     resetSendState
   } = useEncryptAndSend(stateMachine);
 
-  const { p2pStatus, p2pState, startP2P, stopP2P } = useP2PSession();
+  const {
+    p2pStatus,
+    p2pState,
+    p2pMode,
+    p2pProgress,
+    p2pSync,
+    startP2PSender,
+    stopP2P
+  } = useP2PSession(stateMachine);
 
-  const error = fileError || sendError;
+  const activeResult = p2pResult || result;
+  const activeShareUrl = p2pShareUrl || shareUrl;
+  const error = fileError || p2pError || sendError;
+  const hasValidExpiry = isValidExpirySeconds(expirySeconds);
+  const canSend = files.length > 0 && !isOverLimit && !isTransferring && hasValidExpiry;
   const supportsMultiple = typeof document !== 'undefined' && 'multiple' in document.createElement('input');
 
   useEffect(() => {
-    stateMachine.onStateChange = ({ currentState: nextState, userMessage }) => {
-      setCurrentState(nextState);
+    stateMachine.onStateChange = ({ userMessage }) => {
       setStatusMessage(userMessage);
     };
   }, [stateMachine]);
 
   useEffect(() => {
-    if (result && useP2P && result.fileId) startP2P(result.fileId, 'sender');
+    const mode = searchParams.get('mode');
+    if (mode === 'p2p' || searchParams.get('nearby') === '1') {
+      setUseP2P(true);
+    }
+  }, [searchParams]);
+
+  useEffect(() => {
     return () => stopP2P();
-  }, [result, useP2P, startP2P, stopP2P]);
+  }, [stopP2P]);
 
   const handleFileSelect = (e) => {
     const selectedFiles = Array.from(e.target.files || []);
@@ -129,35 +144,57 @@ function UploadPage() {
     e.target.value = '';
   };
 
-
-
   const openConfirmation = () => {
-    if (files.length === 0 || isOverLimit || isTransferring) return;
+    if (!canSend) {
+      if (files.length > 0 && !hasValidExpiry) {
+        setFileError('Select an expiry duration (15s to 3 min) before sending.');
+      }
+      return;
+    }
     setFileError(null);
     stateMachine.transitionTo(TransferState.VALIDATE);
     setShowConfirmModal(true);
   };
 
   const handleConfirmedSend = async () => {
+    if (!hasValidExpiry) {
+      setFileError('Select an expiry duration (15s to 3 min) before sending.');
+      setShowConfirmModal(false);
+      return;
+    }
     setShowConfirmModal(false);
     setIsTransferring(true);
+    setP2pError(null);
     try {
-      await sendFiles({
-        files,
-        burnOnRead,
-        expiryHours,
-        maxDownloads,
-        totalSelectedSize,
-        customSettings
-      });
+      if (useP2P) {
+        const { resultPayload, shareUrl: p2pUrl } = await startP2PSender({
+          files,
+          expirySeconds,
+          totalSelectedSize
+        });
+        setP2pResult(resultPayload);
+        setP2pShareUrl(p2pUrl);
+      } else {
+        await sendFiles({
+          files,
+          burnOnRead,
+          expirySeconds,
+          maxDownloads,
+          totalSelectedSize,
+          customSettings
+        });
+      }
+    } catch (err) {
+      setP2pError(err?.message || 'Could not start Direct P2P transfer.');
+      stateMachine.transitionTo(TransferState.FAILED);
     } finally {
       setIsTransferring(false);
     }
   };
 
   const handleCopyCode = async () => {
-    if (!result) return;
-    await copyToClipboard(result.transferCode);
+    if (!activeResult) return;
+    await copyToClipboard(activeResult.transferCode);
     setCopied(true);
     if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
     copyTimerRef.current = setTimeout(() => setCopied(false), 2000);
@@ -167,7 +204,11 @@ function UploadPage() {
     clearFiles();
     resetSendState();
     stopP2P();
+    setP2pResult(null);
+    setP2pShareUrl('');
+    setP2pError(null);
     setCopied(false);
+    setExpirySeconds(null);
     setIsTransferring(false);
     setShowAdvancedDetails(false);
     setShowCustomOverride(false);
@@ -227,36 +268,36 @@ function UploadPage() {
 
   return (
     <div className="page-container animate-in">
-      <button className="btn btn-secondary btn-sm back-btn" onClick={() => navigate('/')}>
-        <ArrowLeft size={15} /> Back to Home
+      <button type="button" className="btn btn-secondary btn-sm back-btn" onClick={() => navigate('/')}>
+        <ArrowLeft size={15} /> Back
       </button>
 
       <div className="page-header">
-        <h2 className="flex items-center gap-2">
-          <Upload size={22} />
-          <span>Send Files</span>
+        <h2>
+          {useP2P ? <Radio size={20} /> : <Upload size={20} />}
+          <span>{useP2P ? 'Send Nearby (P2P)' : 'Send Files'}</span>
         </h2>
-        <p>Drop your file(s) below. Automatically analyzed and protected with zero-knowledge browser encryption.</p>
+        <p>Client-side AES-256-GCM encryption up to 1 GB &amp; 20 files.</p>
       </div>
 
       <div className="wizard-steps" role="navigation" aria-label="Transfer Steps">
-        <div className={`step ${files.length === 0 && !result ? 'active' : 'completed'}`}>
+        <div className={`step ${files.length === 0 && !activeResult ? 'active' : 'completed'}`}>
           <span className="step-num">1</span>
-          <span className="step-label">Select Files</span>
+          <span className="step-label">Select</span>
         </div>
-        <div className="step-line"></div>
-        <div className={`step ${files.length > 0 && !result ? 'active' : result ? 'completed' : ''}`}>
+        <div className="step-line" />
+        <div className={`step ${files.length > 0 && !activeResult ? 'active' : activeResult ? 'completed' : ''}`}>
           <span className="step-num">2</span>
-          <span className="step-label">Options &amp; Send</span>
+          <span className="step-label">Expiry &amp; Send</span>
         </div>
-        <div className="step-line"></div>
-        <div className={`step ${result ? 'active completed' : ''}`}>
+        <div className="step-line" />
+        <div className={`step ${activeResult ? 'active completed' : ''}`}>
           <span className="step-num">3</span>
-          <span className="step-label">Share Code</span>
+          <span className="step-label">Share</span>
         </div>
       </div>
 
-      {!result && (
+      {!activeResult && (
         <>
           <DropZone
             files={files}
@@ -270,50 +311,27 @@ function UploadPage() {
             onFileSelect={handleFileSelect}
           />
 
-          {files.length === 0 && (
-            <div className="upload-trust-strip animate-in">
-              <div className="trust-strip-item">
-                <ShieldCheck size={15} className="text-primary" />
-                <span>Zero-Knowledge AES-256</span>
-              </div>
-              <div className="trust-strip-item">
-                <Flame size={15} className="text-amber-500" />
-                <span>Automatic Burn-After-Read</span>
-              </div>
-              <div className="trust-strip-item">
-                <Radio size={15} className="text-emerald-500" />
-                <span>Direct P2P or Cloud</span>
-              </div>
-            </div>
-          )}
-
           {files.length > 0 && (
             <div className="file-info animate-in">
               <div className="file-section-header">
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                  <h4 className="file-section-heading" style={{ marginBottom: 0 }}>
-                    {files.length === 1 ? 'Selected File' : `Transfer Queue (${files.length} files)`}
+                <div className="file-section-title-wrap">
+                  <h4 className="file-section-heading">
+                    {files.length === 1 ? 'Selected File' : `Queue (${files.length} files)`}
                   </h4>
-                  {isSmartOptimized ? (
-                    <span className="smart-badge-pill">
-                      ✓ Smart Optimized
-                    </span>
-                  ) : (
-                    <span className="smart-badge-pill badge-custom">
-                      ⚙ Custom Configuration
-                    </span>
-                  )}
+                  <span className={`smart-badge-pill ${!isSmartOptimized ? 'badge-custom' : ''}`}>
+                    {isSmartOptimized ? 'Smart Optimized' : 'Custom'}
+                  </span>
                 </div>
                 <button
+                  type="button"
                   className="btn btn-secondary btn-sm"
                   onClick={handleClearAll}
                   disabled={isTransferring}
                 >
-                  <Trash2 size={13} className="mr-2" /> Clear All
+                  <Trash2 size={13} /> Clear
                 </button>
               </div>
 
-              {/* Single File Card */}
               {files.length === 1 && currentOpt && (
                 <SingleFileCard
                   file={files[0]}
@@ -331,7 +349,6 @@ function UploadPage() {
                 />
               )}
 
-              {/* Multiple Files Card & Queue Table */}
               {files.length > 1 && (
                 <TransferQueueList
                   files={files}
@@ -353,8 +370,11 @@ function UploadPage() {
               <VaultSettings
                 useP2P={useP2P}
                 setUseP2P={setUseP2P}
-                expiryHours={expiryHours}
-                setExpiryHours={setExpiryHours}
+                expirySeconds={expirySeconds}
+                setExpirySeconds={(val) => {
+                  setExpirySeconds(val);
+                  if (fileError) setFileError(null);
+                }}
                 isTransferring={isTransferring}
                 onOpenGuide={() => setShowGuideModal(true)}
               />
@@ -366,20 +386,30 @@ function UploadPage() {
                 statusMessage={statusMessage}
               />
 
-              <div style={{ marginTop: 20 }}>
+              <div className="send-action-wrap">
                 <button
+                  type="button"
                   onClick={openConfirmation}
-                  disabled={isTransferring || isOverLimit || files.length === 0}
+                  disabled={!canSend}
                   aria-busy={isTransferring}
+                  data-testid="send-submit-btn"
                   className={`btn btn-primary btn-lg full-width ${isTransferring ? 'btn-please-wait' : ''}`}
                 >
                   {isTransferring ? (
                     <>
-                      <Spinner size={18} className="mr-2 text-white" /> Please Wait
+                      <Spinner size={18} className="text-white" /> Encrypting &amp; Sending...
+                    </>
+                  ) : !hasValidExpiry ? (
+                    <>
+                      <Lock size={17} /> Select Expiry to Send
+                    </>
+                  ) : useP2P ? (
+                    <>
+                      <Radio size={17} /> {files.length > 1 ? `Send Nearby (${files.length} files)` : 'Send via Direct P2P'}
                     </>
                   ) : (
                     <>
-                      <Lock size={18} className="mr-2" /> {files.length > 1 ? `Send All (${files.length} files)` : 'Send File'}
+                      <Lock size={17} /> {files.length > 1 ? `Encrypt & Send (${files.length} files)` : 'Encrypt & Send'}
                     </>
                   )}
                 </button>
@@ -393,8 +423,8 @@ function UploadPage() {
         <div style={{ marginBottom: 16 }}>
           <ErrorAlert
             message={error}
-            actionText={isOverLimit ? 'Clear Files' : 'Retry'}
-            onAction={isOverLimit ? handleClearAll : openConfirmation}
+            actionText={isOverLimit ? 'Clear Files' : hasValidExpiry ? 'Retry' : null}
+            onAction={isOverLimit ? handleClearAll : hasValidExpiry ? openConfirmation : null}
           />
         </div>
       )}
@@ -407,7 +437,8 @@ function UploadPage() {
         totalSelectedSize={totalSelectedSize}
         isSmartOptimized={isSmartOptimized}
         currentOpt={currentOpt}
-        expiryHours={expiryHours}
+        expirySeconds={expirySeconds}
+        useP2P={useP2P}
       />
 
       <LocalFilePreviewModal
@@ -422,14 +453,19 @@ function UploadPage() {
         onClose={() => setShowGuideModal(false)}
       />
 
-      {result && (
+      {activeResult && (
         <ShareResultCard
-          result={result}
-          shareUrl={shareUrl}
+          result={activeResult}
+          shareUrl={activeShareUrl}
           copied={copied}
           onCopy={handleCopyCode}
           onNewUpload={handleClearAll}
           onCancel={async () => {
+            if (activeResult.isP2P) {
+              stopP2P();
+              handleClearAll();
+              return;
+            }
             setIsCancelling(true);
             try {
               const ok = await cancelTransfer();
@@ -439,21 +475,20 @@ function UploadPage() {
             }
           }}
           isCancelling={isCancelling}
-          onRefreshQRToken={refreshQRToken}
-          isRefreshingToken={isRefreshingToken}
-          refreshCount={refreshCount}
-          refreshLimitReached={refreshLimitReached}
           onPreviewFile={files.length > 0 ? () => handleOpenLocalPreview(files[0]) : null}
           p2pState={p2pState}
+          p2pStatus={p2pStatus}
+          p2pMode={p2pMode}
+          p2pProgress={p2pProgress}
+          p2pSync={p2pSync}
         />
       )}
 
-      {/* Sender History Dashboard */}
       <SenderHistoryDashboard
-        activeTransferId={result?.fileId}
+        activeTransferId={activeResult?.fileId}
         onSelectTransferForQR={(item) => setQrModalItem(item)}
         onTransferCancelled={(fileId) => {
-          if (result?.fileId === fileId) {
+          if (activeResult?.fileId === fileId) {
             handleClearAll();
           }
         }}

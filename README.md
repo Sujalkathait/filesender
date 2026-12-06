@@ -19,7 +19,11 @@
 **GitHub Repository:** [https://github.com/Sujalkathait/filesender](https://github.com/Sujalkathait/filesender)  
 **Architected & Built by:** **Sujal Kathait**  
 
-![Website QR Code](website_qr.png)
+<a href="https://filenexa.vercel.app/">
+  <img src="website_qr.png" alt="Scan QR Code to open Filenexa — https://filenexa.vercel.app/" width="220" />
+</a>
+
+<sub>Scan the QR code with your phone camera (Android / iOS) or click it to open <a href="https://filenexa.vercel.app/">filenexa.vercel.app</a></sub>
 
 ---
 
@@ -92,10 +96,10 @@ graph LR
 
 ## ✨ Key Features (Point-by-Point)
 
-### 1. ⏱️ Live Countdown Expiry (15 Seconds to 3 Minutes)
-- Senders choose an expiration countdown: **15s, 30s, 45s, 60s (1 min), 120s (2 min), or 180s (3 min)**.
-- A live progress circle shows the exact seconds remaining.
-- When the timer reaches 0, the backend background cleanup immediately wipes the file from disk and database.
+### 1. ⏱️ Mandatory Expiry Countdown (15 Seconds to 3 Minutes)
+- Selecting an expiration duration is required before transmission: **15s, 30s, 45s, 54s, 1 min (60s), 2 min (120s), or 3 min (180s)**.
+- Countdown timers are synchronized between sender and receiver against server time.
+- When the timer reaches 0, both WebRTC rooms and Cloud Relay payloads are automatically purged.
 
 ### 2. 🔢 Easy 6-Digit OTP Transfer Codes
 - Formatted just like a banking SMS OTP: `839201`.
@@ -168,17 +172,17 @@ graph TD
 ## 🛠️ Technology Stack Breakdown
 
 ### Frontend (User Interface & Cryptography)
-| Technology | Version | Purpose in FileShare |
+| Technology | Version | Purpose in Filenexa |
 | :--- | :---: | :--- |
 | **React** | `v18.2.0` | Modular UI components, reactive telemetry cards, and transfer state machines. |
-| **Vite** | `v5.0.8` | High-speed frontend development server and optimized production bundler. |
+| **Vite** | `v5.x` | High-speed frontend development server and optimized production bundler. |
 | **Web Crypto API** | Native | Hardware-accelerated client-side **AES-256-GCM** encryption and **PBKDF2** key wrapping. |
-| **WebRTC & Socket.IO** | `v4.7.4` | Direct browser-to-browser peer data channels and real-time signaling. |
-| **fflate** | `v0.8.2` | High-speed, 8 kB client-side ZIP generator for multi-file bundle downloads. |
+| **WebRTC & Socket.IO** | `v4.x` | Direct browser-to-browser peer data channels and real-time signaling. |
+| **fflate** | `v0.8.2` | High-speed, client-side ZIP generator for multi-file bundle downloads. |
 | **QRCode.react** | `v3.1.0` | Dynamic SVG QR code generator for easy mobile phone scanning. |
 
 ### Backend (Coordination & Ephemeral Storage)
-| Technology | Version | Purpose in FileShare |
+| Technology | Version | Purpose in Filenexa |
 | :--- | :---: | :--- |
 | **Python** | `3.12+` | Clean, robust core backend language. |
 | **Flask** | `v3.0.2` | Lightweight REST API framework for chunk streaming and metadata coordination. |
@@ -195,6 +199,7 @@ graph TD
 | `GET` | `/api/v1/system/health` | None | Reports server health, operational status, and storage type. |
 | `GET` | `/api/v1/system/db-metrics` | None | Reports live SQLite database metrics (WAL mode, page counts, cache size, table counts). |
 | `GET` | `/api/v1/system/network-info`| None | Returns STUN and TURN server configurations for WebRTC NAT traversal. |
+| `GET` | `/api/v1/p2p/rooms/<id>` | None | Returns synchronized status, TTL, and remaining countdown for a WebRTC room. |
 | `POST` | `/api/v1/files` | Form: `file`, `expiry_seconds`, `file_count` | Single-shot upload for smaller encrypted payloads. |
 | `POST` | `/api/v1/transfers` | JSON: `file_count`, `expiry_seconds`, `total_chunks` | Initializes a multi-chunk large file upload session. |
 | `PUT` | `/api/v1/transfers/<id>/chunks/<idx>` | Multipart Form: `chunk`, `checksum` | Uploads an individual file slice (< 4 MB). |
@@ -249,29 +254,29 @@ Open your browser at: **`http://localhost:5173`**
 
 ## 🧪 Automated Testing & Verification
 
-FileShare includes an extensive suite of **178 automated tests** covering cryptography, state machines, database transactions, and transfer optimization:
+Filenexa includes a suite of **200 automated tests** covering cryptography, state machines, WebRTC framing, database transactions, and transfer optimization:
 
 ```bash
-# 1. Run all Backend Pytest Suites (23 tests)
-python -m pytest -v
+# 1. Run all Backend Pytest Suites (33 tests)
+pytest -q
 
-# 2. Run Database Scalability, WAL Mode & Composite Index Tests (6 tests)
-pytest tests/test_database_scalability.py -v
-
-# 3. Run Cryptographic Roundtrip Tests (10 tests)
+# 2. Run Cryptographic Roundtrip Tests (10 tests)
 node tests/crypto-roundtrip.mjs
+
+# 3. Run Preview Manager & State Machine Transitions Tests (71 tests)
+node tests/preview-and-states.test.mjs
 
 # 4. Run Smart Transfer Optimizer 13-Tier Matrix Tests (75 tests)
 node tests/smart-optimizer.test.mjs
 
-# 5. Run Preview Manager & State Machine Transitions Tests (70 tests)
-node tests/preview-and-states.test.mjs
+# 5. Run WebRTC Sub-Packet Framing & Resume Tests (11 tests)
+node tests/webrtc-framing.test.mjs
 
-# 6. Validate Production Frontend Build
-cd frontend && npm run build
+# 6. Validate Production Frontend Build & Asset Sync
+npm run build
 ```
 
-**Overall Test Results: 178 / 178 Passed (100% Pass Rate)**
+**Overall Test Results: 200 / 200 Passed (100% Pass Rate)**
 
 ---
 

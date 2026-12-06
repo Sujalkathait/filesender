@@ -1,15 +1,30 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { X, Copy, CheckCircle2, QrCode, Download, Share2 } from 'lucide-react';
+import { X, Copy, CheckCircle2, QrCode, Share2 } from 'lucide-react';
 import { copyToClipboard } from '../../utils/clipboard';
 
 /**
  * QRCodeModal Component
- * Displays the 6-Digit OTP Transfer Code and high-contrast QR Code for sender sharing.
+ * Unified modal / Android-iOS bottom sheet for scanning and sharing transfer QR + 6-digit OTP.
  */
 export function QRCodeModal({ isOpen, onClose, transferCode, shareUrl, fileName }) {
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const closeBtnRef = useRef(null);
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    document.body.classList.add('body-scroll-locked');
+    const onKey = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    closeBtnRef.current?.focus();
+    return () => {
+      document.body.classList.remove('body-scroll-locked');
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -39,144 +54,60 @@ export function QRCodeModal({ isOpen, onClose, transferCode, shareUrl, fileName 
 
   return (
     <div
-      className="modal-overlay animate-in"
+      className="preview-overlay"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
       aria-labelledby="qr-modal-title"
-      style={{
-        position: 'fixed',
-        top: 0,
-        left: 0,
-        right: 0,
-        bottom: 0,
-        backgroundColor: 'rgba(15, 23, 42, 0.65)',
-        backdropFilter: 'blur(4px)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        zIndex: 1000,
-        padding: 16
-      }}
     >
-      <div
-        className="modal-content card"
-        onClick={(e) => e.stopPropagation()}
-        style={{
-          width: '100%',
-          maxWidth: 420,
-          background: 'var(--bg-surface, #ffffff)',
-          borderRadius: '16px',
-          padding: '24px',
-          boxShadow: 'var(--shadow-modal)',
-          position: 'relative',
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center'
-        }}
-      >
-        <button
-          type="button"
-          className="btn btn-ghost btn-xs"
-          onClick={onClose}
-          aria-label="Close QR Modal"
-          style={{
-            position: 'absolute',
-            top: 16,
-            right: 16,
-            padding: 6,
-            borderRadius: '50%'
-          }}
-        >
-          <X size={18} />
-        </button>
-
-        <div style={{ textAlign: 'center', marginBottom: 16 }}>
-          <div style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            width: 44,
-            height: 44,
-            borderRadius: '50%',
-            background: 'var(--accent-subtle, #eff6ff)',
-            color: 'var(--accent, #0066ff)',
-            marginBottom: 8
-          }}>
-            <QrCode size={24} />
-          </div>
-          <h3 id="qr-modal-title" style={{ margin: 0, fontSize: '1.25rem', fontWeight: 600, color: 'var(--fg-default)' }}>
-            Sender QR Code
+      <div className="preview-modal modal-narrow" onClick={(e) => e.stopPropagation()}>
+        <div className="preview-header">
+          <h3 id="qr-modal-title">
+            <QrCode size={18} /> Share QR &amp; Code
           </h3>
-          {fileName && (
-            <p style={{ margin: '4px 0 0 0', fontSize: '0.85rem', color: 'var(--fg-muted)' }}>
-              {fileName}
-            </p>
-          )}
-        </div>
-
-        {/* 6-Digit Transfer Code Badge */}
-        <div style={{
-          padding: '10px 16px',
-          background: 'var(--bg-subtle, #f1f5f9)',
-          borderRadius: '10px',
-          marginBottom: 16,
-          textAlign: 'center',
-          width: '100%'
-        }}>
-          <span style={{ fontSize: '0.75rem', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--fg-muted)', display: 'block' }}>
-            6-Digit OTP Transfer Code
-          </span>
-          <strong style={{ fontSize: '1.3rem', fontFamily: 'monospace', letterSpacing: '0.08em', color: 'var(--accent, #0066ff)' }}>
-            {transferCode}
-          </strong>
-        </div>
-
-        {/* QR Code SVG */}
-        <div style={{
-          padding: 16,
-          background: '#ffffff',
-          borderRadius: 16,
-          border: '1px solid var(--border-default, #e2e8f0)',
-          boxShadow: '0 4px 12px rgba(0,0,0,0.06)',
-          display: 'flex',
-          justifyContent: 'center',
-          alignItems: 'center',
-          marginBottom: 16
-        }}>
-          <QRCodeSVG
-            value={fullUrl}
-            size={180}
-            bgColor="#ffffff"
-            fgColor="#0f172a"
-            level="H"
-            includeMargin={false}
-          />
-        </div>
-
-        <p style={{ fontSize: '0.82rem', color: 'var(--fg-muted)', textAlign: 'center', margin: '0 0 20px 0' }}>
-          Scan with a smartphone camera or receiver scanner to immediately load & unlock this transfer.
-        </p>
-
-        {/* Modal Action Buttons */}
-        <div style={{ display: 'flex', gap: 10, width: '100%' }}>
           <button
             type="button"
-            className="btn btn-primary btn-md"
-            onClick={handleCopyCode}
-            style={{ flex: 1 }}
+            className="preview-close"
+            onClick={onClose}
+            aria-label="Close QR Modal"
+            ref={closeBtnRef}
           >
-            {copiedCode ? <CheckCircle2 size={16} /> : <Copy size={16} />}
-            {copiedCode ? 'Copied Code!' : 'Copy Code'}
+            <X size={18} />
           </button>
-          <button
-            type="button"
-            className="btn btn-secondary btn-md"
-            onClick={handleCopyLink}
-            style={{ flex: 1 }}
-          >
-            {copiedLink ? <CheckCircle2 size={16} /> : <Share2 size={16} />}
-            {copiedLink ? 'Copied Link!' : 'Copy Link'}
+        </div>
+
+        <div className="preview-body qr-modal-body">
+          {fileName && <p className="qr-modal-filename">{fileName}</p>}
+
+          <div className="qr-modal-code-box">
+            <span className="qr-modal-code-label">6-Digit Transfer Code</span>
+            <strong className="qr-modal-code-value tabular-nums">{transferCode}</strong>
+          </div>
+
+          <div className="qr-modal-svg-wrap">
+            <QRCodeSVG
+              value={fullUrl}
+              size={184}
+              bgColor="#ffffff"
+              fgColor="#0f172a"
+              level="M"
+              includeMargin={false}
+            />
+          </div>
+
+          <p className="qr-modal-hint">
+            Scan on the receiving device to open and decrypt automatically.
+          </p>
+        </div>
+
+        <div className="preview-footer qr-modal-footer">
+          <button type="button" className="btn btn-primary btn-sm" onClick={handleCopyCode}>
+            {copiedCode ? <CheckCircle2 size={15} /> : <Copy size={15} />}
+            {copiedCode ? 'Copied' : 'Copy Code'}
+          </button>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={handleCopyLink}>
+            {copiedLink ? <CheckCircle2 size={15} /> : <Share2 size={15} />}
+            {copiedLink ? 'Copied' : 'Copy Link'}
           </button>
         </div>
       </div>

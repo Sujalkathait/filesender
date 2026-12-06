@@ -12,33 +12,26 @@ import { useNetworkStatus } from './hooks/useNetworkStatus';
 import { api } from './services/api';
 import './App.css';
 
-// Only load Vercel analytics when deployed on Vercel
 const SpeedInsights = import.meta.env.VITE_VERCEL_ANALYTICS
   ? lazy(() => import('@vercel/speed-insights/react').then(m => ({ default: m.SpeedInsights })))
   : () => null;
 
-// Route-level code splitting
 const UploadPage = lazy(() => import('./pages/Upload'));
 const DownloadPage = lazy(() => import('./pages/Download'));
 
-/**
- * Home Page (SRP: Orchestrates Hero and HowToUse sections)
- */
-function HomePage({ onScrollToSection }) {
+function HomePage() {
   return (
     <div className="home-page animate-in">
-      <HeroSection onScrollToSection={onScrollToSection} />
+      <HeroSection />
       <HowToUseSection />
     </div>
   );
 }
 
-/**
- * Main Application Root (SRP: Global routing, theme coordination, network health monitoring)
- */
 function App() {
   const [serverOnline, setServerOnline] = useState(null);
   const [ephemeralStorage, setEphemeralStorage] = useState(false);
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
 
   const [bannerDismissed, setBannerDismissed] = useState(() => {
     try {
@@ -48,7 +41,7 @@ function App() {
     }
   });
 
-  const { theme, resolvedTheme, setTheme } = useTheme();
+  const { theme, setTheme } = useTheme();
   const { isOnline } = useNetworkStatus();
   const location = useLocation();
 
@@ -69,29 +62,35 @@ function App() {
       }
     };
     checkServer();
-    return () => {
-      isMounted = false;
-    };
+    return () => { isMounted = false; };
   }, []);
 
-  // Smooth anchor scrolling handler
+  // Detect mobile soft keyboard via VisualViewport API so fixed bottom nav never collides with inputs
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.visualViewport) return undefined;
+    const vv = window.visualViewport;
+    const handleResize = () => {
+      const isSmallScreen = window.innerWidth <= 768;
+      const heightDiff = window.innerHeight - vv.height;
+      setKeyboardOpen(isSmallScreen && heightDiff > 140);
+    };
+    vv.addEventListener('resize', handleResize);
+    return () => vv.removeEventListener('resize', handleResize);
+  }, []);
+
   useEffect(() => {
     if (location.hash) {
       const targetId = location.hash.replace('#', '');
       const elem = document.getElementById(targetId);
       if (elem) {
-        setTimeout(() => {
-          elem.scrollIntoView({ behavior: 'smooth' });
-        }, 100);
+        setTimeout(() => elem.scrollIntoView({ behavior: 'smooth' }), 100);
       }
     }
   }, [location]);
 
   const handleDismissBanner = useCallback(() => {
     setBannerDismissed(true);
-    try {
-      sessionStorage.setItem('fileshare_banner_dismissed', '1');
-    } catch (_) {}
+    try { sessionStorage.setItem('fileshare_banner_dismissed', '1'); } catch (_) {}
   }, []);
 
   const handleCycleTheme = useCallback(() => {
@@ -110,15 +109,14 @@ function App() {
   }, [location.pathname]);
 
   return (
-    <div className="app">
+    <div className={`app ${keyboardOpen ? 'keyboard-open' : ''}`}>
       <SpeedInsights />
 
-      {/* Offline Status Banner */}
       {!isOnline && (
         <div className="offline-banner animate-in" role="alert">
           <div className="offline-banner-content">
-            <WifiOff size={18} />
-            <span>You are currently offline. An active network connection is required to upload or receive files.</span>
+            <WifiOff size={16} />
+            <span>You are offline. Reconnect to send or receive files.</span>
           </div>
         </div>
       )}
@@ -127,7 +125,6 @@ function App() {
         serverOnline={serverOnline}
         theme={theme}
         onCycleTheme={handleCycleTheme}
-
         currentPath={location.pathname}
         currentHash={location.hash}
         onScrollToSection={scrollToSection}
@@ -137,13 +134,14 @@ function App() {
         {ephemeralStorage && !bannerDismissed && (
           <div className="ephemeral-banner animate-in" role="status">
             <div className="ephemeral-banner-content">
-              <AlertTriangle size={18} />
-              <span>This host uses temporary serverless storage. Files clear after instance recycling.</span>
+              <AlertTriangle size={16} />
+              <span>Temporary serverless storage active. Use Direct P2P for live transfers.</span>
             </div>
             <button
+              type="button"
               className="ephemeral-banner-dismiss"
               onClick={handleDismissBanner}
-              aria-label="Dismiss banner"
+              aria-label="Dismiss notice"
             >
               &times;
             </button>
@@ -152,7 +150,7 @@ function App() {
 
         <Suspense fallback={<PageSkeletonLoader />}>
           <Routes>
-            <Route path="/" element={<HomePage onScrollToSection={scrollToSection} />} />
+            <Route path="/" element={<HomePage />} />
             <Route path="/upload" element={<UploadPage />} />
             <Route path="/download/:fileId?" element={<DownloadPage />} />
           </Routes>
@@ -163,12 +161,10 @@ function App() {
         currentPath={location.pathname}
         currentHash={location.hash}
         onScrollToSection={scrollToSection}
-
+        hidden={keyboardOpen}
       />
 
       <Footer onScrollToSection={scrollToSection} />
-
-
     </div>
   );
 }

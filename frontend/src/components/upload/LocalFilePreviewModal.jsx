@@ -16,11 +16,15 @@ export function LocalFilePreviewModal({
 }) {
   useEffect(() => {
     if (!previewFile) return undefined;
+    document.body.classList.add('body-scroll-locked');
     const onKey = (e) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      document.body.classList.remove('body-scroll-locked');
+      window.removeEventListener('keydown', onKey);
+    };
   }, [previewFile, onClose]);
 
   if (!previewFile) return null;
@@ -28,8 +32,8 @@ export function LocalFilePreviewModal({
   const detection = detectFileType(previewFile.name, previewFile.type);
 
   return (
-    <div className="preview-overlay" role="dialog" aria-modal="true" aria-label="Local File Preview">
-      <div className="preview-modal">
+    <div className="preview-overlay" role="dialog" aria-modal="true" aria-label="Local File Preview" onClick={onClose}>
+      <div className="preview-modal" onClick={(e) => e.stopPropagation()}>
         <div className="preview-header">
           <h3><Eye size={18} /> Preview: {previewFile.name}</h3>
           <button className="preview-close" onClick={onClose} aria-label="Close preview">

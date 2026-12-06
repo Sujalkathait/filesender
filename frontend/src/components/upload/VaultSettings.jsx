@@ -1,146 +1,100 @@
 import React from 'react';
-import { Flame, Radio, Clock, HelpCircle, ShieldCheck, Info } from 'lucide-react';
-
-const EXPIRY_PRESETS = [
-  { value: 15, label: '15s', fullLabel: '15 seconds', hint: 'Ultra fast instant burn' },
-  { value: 30, label: '30s', fullLabel: '30 seconds', hint: 'Quick verification transfer' },
-  { value: 45, label: '45s', fullLabel: '45 seconds', hint: 'Fast temporary transfer' },
-  { value: 54, label: '54s', fullLabel: '54 seconds', hint: 'Ultra-fast auto-wipe countdown' },
-  { value: 60, label: '1 min', fullLabel: '60 seconds (1 min - Recommended)', hint: 'Standard recommended countdown' },
-  { value: 120, label: '2 min', fullLabel: '2 minutes (120s)', hint: 'Medium duration transfer' },
-  { value: 180, label: '3 min', fullLabel: '3 minutes (180s - Max)', hint: 'Maximum allowed countdown (3 min)' },
-];
+import { Flame, Radio, Clock, HelpCircle } from 'lucide-react';
+import { EXPIRY_PRESETS, isValidExpirySeconds } from '../../utils/expiry';
 
 /**
  * VaultSettings Component
- * Primary Responsibility: Handle security & privacy options (Direct P2P)
- * and code expiry countdown selection (15s up to 3 minutes).
- * Burn After Read is always enabled — no toggle needed.
+ * Handles Direct P2P delivery toggle and mandatory Expiry Countdown selection
+ * (15s, 30s, 45s, 54s, 1 min, 2 min, 3 min).
  */
 export function VaultSettings({
   useP2P,
   setUseP2P,
-  expiryHours,
-  setExpiryHours,
+  expirySeconds,
+  setExpirySeconds,
   isTransferring,
   onOpenGuide
 }) {
-  const currentPreset = EXPIRY_PRESETS.find(p => p.value === expiryHours) || {
-    value: expiryHours,
-    label: expiryHours >= 60 ? `${Math.round(expiryHours / 60)} min` : `${expiryHours}s`,
-    fullLabel: `${expiryHours} seconds`,
-    hint: 'Custom countdown'
-  };
+  const hasValidExpiry = isValidExpirySeconds(expirySeconds);
+  const selectedPreset = EXPIRY_PRESETS.find((p) => p.value === Number(expirySeconds));
 
   return (
-    <div className="vault-settings" role="region" aria-label="Privacy and Expiry Settings">
-      <div className="vault-settings-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <ShieldCheck size={16} className="text-primary" />
-          <h4 className="settings-heading" style={{ margin: 0, fontSize: '0.9rem', fontWeight: 600 }}>
-            Transfer &amp; Expiry Options
-          </h4>
+    <section className="vault-settings" aria-label="Transfer and Expiry Settings">
+      <div className="vault-settings-header">
+        <div className="vault-settings-title">
+          <Clock size={15} className="text-primary" />
+          <span>Expiry &amp; Delivery</span>
         </div>
         <button
           type="button"
           className="btn btn-ghost btn-xs"
           onClick={onOpenGuide}
-          style={{ fontSize: '0.75rem', gap: 4 }}
-          aria-label="Open feature guide"
+          aria-label="Open transfer guide"
         >
           <HelpCircle size={13} /> Guide
         </button>
       </div>
 
-      {/* Compact Toggles Grid */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 8, marginBottom: 10 }}>
-        {/* Option: Direct P2P */}
-        <label
-          className={`compact-toggle-card ${useP2P ? 'active' : ''}`}
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            padding: '8px 12px',
-            border: `1px solid ${useP2P ? 'var(--accent, #0066ff)' : 'var(--border-default, #e2e8f0)'}`,
-            borderRadius: '8px',
-            background: useP2P ? 'var(--accent-subtle, #eff6ff)' : 'var(--bg-surface, #f9fafb)',
-            cursor: isTransferring ? 'not-allowed' : 'pointer',
-            userSelect: 'none',
-            fontSize: '0.8125rem'
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Radio size={16} className="text-primary" />
-            <div>
-              <div style={{ fontWeight: 600, color: 'var(--fg-default)' }}>Direct P2P Stream</div>
-              <div style={{ fontSize: '0.725rem', color: 'var(--fg-muted)' }}>Direct WebRTC (zero server storage)</div>
-            </div>
-          </div>
-          <input
-            type="checkbox"
-            checked={useP2P}
-            disabled={isTransferring}
-            onChange={(e) => setUseP2P(e.target.checked)}
-            style={{ accentColor: 'var(--accent, #0066ff)', marginLeft: 8 }}
-          />
-        </label>
-      </div>
-
-      {/* Compact Expiry Bar */}
-      <div style={{
-        padding: '10px 12px',
-        background: 'var(--bg-surface, #f9fafb)',
-        border: '1px solid var(--border-default, #e2e8f0)',
-        borderRadius: '8px',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 8
-      }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.8125rem', fontWeight: 600 }}>
-            <Clock size={15} className="text-primary" />
-            <span>Expiry Countdown</span>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.75rem', color: 'var(--fg-muted)' }}>
-            <Flame size={14} className="text-amber-500" />
-            <span>Burn-after-read active</span>
+      {/* Direct P2P Toggle */}
+      <label className={`vault-toggle-row ${useP2P ? 'active' : ''} ${isTransferring ? 'disabled' : ''}`}>
+        <div className="vault-toggle-copy">
+          <Radio size={16} className="text-primary shrink-0" />
+          <div>
+            <div className="vault-toggle-name">Direct P2P (WebRTC)</div>
+            <div className="vault-toggle-sub">Stream device-to-device with zero server storage</div>
           </div>
         </div>
+        <input
+          type="checkbox"
+          checked={useP2P}
+          disabled={isTransferring}
+          onChange={(e) => setUseP2P(e.target.checked)}
+          className="option-checkbox"
+          aria-label="Enable Direct P2P transfer"
+        />
+      </label>
 
-        {/* Preset Pills */}
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }} role="radiogroup" aria-label="Expiry countdown options">
+      {/* Mandatory Expiry Countdown Selector */}
+      <div className={`vault-expiry-card ${!hasValidExpiry ? 'needs-selection' : ''}`}>
+        <div className="vault-expiry-header">
+          <div className="vault-expiry-label">
+            <span>Expiry Countdown</span>
+            <span className={`badge ${hasValidExpiry ? 'badge-primary' : 'badge-amber'}`}>
+              {hasValidExpiry ? selectedPreset?.label : 'Required'}
+            </span>
+          </div>
+          <span className="vault-burn-pill">
+            <Flame size={13} className="text-amber-500" /> Burn-After-Read
+          </span>
+        </div>
+
+        <div className="expiry-presets-grid" role="radiogroup" aria-label="Expiry countdown options" aria-required="true">
           {EXPIRY_PRESETS.map((preset) => {
-            const isSelected = expiryHours === preset.value;
+            const isSelected = Number(expirySeconds) === preset.value;
             return (
               <button
                 key={preset.value}
                 type="button"
-                className={`expiry-pill-btn ${isSelected ? 'expiry-pill-btn--active' : ''}`}
-                onClick={() => !isTransferring && setExpiryHours(preset.value)}
-                disabled={isTransferring}
-                style={{
-                  flex: '1 1 auto',
-                  minWidth: '50px',
-                  padding: '5px 8px',
-                  fontSize: '0.775rem',
-                  fontWeight: isSelected ? 600 : 500,
-                  borderRadius: '6px',
-                  border: `1px solid ${isSelected ? 'var(--accent, #0066ff)' : 'var(--border-default, #e2e8f0)'}`,
-                  background: isSelected ? 'var(--accent-subtle, #eff6ff)' : 'var(--bg-app, #ffffff)',
-                  color: isSelected ? 'var(--accent, #0066ff)' : 'var(--fg-default)',
-                  cursor: isTransferring ? 'not-allowed' : 'pointer'
-                }}
-                aria-checked={isSelected}
                 role="radio"
+                aria-checked={isSelected}
+                data-expiry={preset.value}
+                disabled={isTransferring}
+                onClick={() => !isTransferring && setExpirySeconds(preset.value)}
+                className={`expiry-pill-btn ${isSelected ? 'expiry-pill-btn--active' : ''}`}
               >
                 {preset.label}
               </button>
             );
           })}
         </div>
+
+        <p className="vault-expiry-hint">
+          {hasValidExpiry
+            ? `Expires in ${selectedPreset?.fullLabel} or immediately after download.`
+            : 'Select an expiry duration to enable sending.'}
+        </p>
       </div>
-    </div>
+    </section>
   );
 }
 

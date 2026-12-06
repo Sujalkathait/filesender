@@ -9,7 +9,13 @@ which made mistakes invisible).
 
 import re
 
-from api.config import MAX_FILE_SIZE, MAX_FILES_PER_TRANSFER, DEFAULT_MAX_DOWNLOADS, MAX_EXPIRY_HOURS, DEFAULT_EXPIRY_SECONDS
+from api.config import (
+    MAX_FILE_SIZE,
+    MAX_FILES_PER_TRANSFER,
+    DEFAULT_MAX_DOWNLOADS,
+    MAX_EXPIRY_HOURS,
+    ALLOWED_EXPIRY_SECONDS,
+)
 from api.errors import ValidationError
 
 # 4-32 hex chars (supports 5-char 10-digit transfer codes, 8-char legacy, 10-char, 16-char, 32-char)
@@ -18,7 +24,9 @@ HEX_STR_RE = re.compile(r"^[0-9a-fA-F]+$")
 IV_HEX_LEN = 24   # 12 bytes
 SALT_HEX_LEN = 32  # 16 bytes
 
-MIN_EXPIRY_HOURS = 0.0027  # 10 seconds minimum (supports countdown timer down to 10s)
+MIN_EXPIRY_HOURS = 15 / 3600.0  # 15 seconds minimum
+ALLOWED_EXPIRY_SET = frozenset(ALLOWED_EXPIRY_SECONDS)
+EXPIRY_OPTIONS_LABEL = "15s, 30s, 45s, 54s, 1 min (60s), 2 min (120s), or 3 min (180s)"
 
 SHARING_MODES = frozenset({"standard", "steganography", "burn_on_read", "both"})
 
@@ -92,17 +100,11 @@ def validate_upload_form(form: dict) -> dict:
     default_max = 1 if burn_on_read else DEFAULT_MAX_DOWNLOADS
     max_downloads = _to_int(raw_max, default_max, 0, 100, "max_downloads")
 
-    max_seconds_limit = int(MAX_EXPIRY_HOURS * 3600)
-    expiry_seconds_val = form.get("expiry_seconds")
-    if expiry_seconds_val is not None and expiry_seconds_val != "":
-        expiry_seconds = _to_int(expiry_seconds_val, DEFAULT_EXPIRY_SECONDS, 10, max_seconds_limit, "expiry_seconds")
-        expiry_hours = expiry_seconds / 3600.0
-    else:
-        default_h = DEFAULT_EXPIRY_SECONDS / 3600.0
-        expiry_hours = _to_float(
-            form.get("expiry_hours"), default_h, MIN_EXPIRY_HOURS, MAX_EXPIRY_HOURS, "expiry_hours"
-        )
-        expiry_seconds = int(expiry_hours * 3600)
+    expiry_seconds = validate_expiry_duration(
+        form.get("expiry_seconds"),
+        form.get("expiry_hours"),
+    )
+    expiry_hours = expiry_seconds / 3600.0
 
     file_count = _to_int(form.get("file_count"), 1, 1, MAX_FILES_PER_TRANSFER, "file_count")
 
@@ -126,6 +128,45 @@ def validate_upload_form(form: dict) -> dict:
         "wrapped_key": wrapped_key,
         "wrap_iv": wrap_iv,
     }
+
+
+def validate_expiry_duration(expiry_seconds_val=None, expiry_hours_val=None) -> int:
+    """Validate mandatory expiry duration against allowed presets (15s, 30s, 45s, 54s, 1m, 2m, 3m)."""
+    _INVALID_TOKENS = frozenset({"", "0", "0.0", "none", "never", "unlimited", "null", "undefined"})
+
+    if expiry_seconds_val is not None:
+        raw_sec_str = str(expiry_seconds_val).strip().lower()
+        if raw_sec_str in _INVALID_TOKENS:
+            raise ValidationError(
+                f"Expiry countdown is required. Select one of: {EXPIRY_OPTIONS_LABEL}."
+            )
+        try:
+            sec = int(float(raw_sec_str)) if "." in raw_sec_str else int(raw_sec_str)
+            if "." in raw_sec_str and float(raw_sec_str) != sec:
+                raise ValueError
+        except (TypeError, ValueError):
+            raise ValidationError("Field 'expiry_seconds' must be a valid integer") from None
+    elif expiry_hours_val is not None:
+        raw_hr_str = str(expiry_hours_val).strip().lower()
+        if raw_hr_str in _INVALID_TOKENS:
+            raise ValidationError(
+                f"Expiry countdown is required. Select one of: {EXPIRY_OPTIONS_LABEL}."
+            )
+        try:
+            hr = float(raw_hr_str)
+        except (TypeError, ValueError):
+            raise ValidationError("Field 'expiry_hours' must be a valid number") from None
+        sec = int(round(hr * 3600))
+    else:
+        raise ValidationError(
+            f"Expiry countdown is required. Select one of: {EXPIRY_OPTIONS_LABEL}."
+        )
+
+    if sec not in ALLOWED_EXPIRY_SET:
+        raise ValidationError(
+            f"Unsupported expiry duration ({sec}s). Allowed options: {EXPIRY_OPTIONS_LABEL}."
+        )
+    return sec
 
 
 def validate_access_proof(proof: str) -> str:

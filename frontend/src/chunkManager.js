@@ -213,21 +213,38 @@ export class StreamBatchSender {
   }
 
   /**
-   * Stream all batches/chunks with progress notifications
+   * Stream all batches/chunks with progress notifications.
+   * Optionally accepts skipBatches (Set/Array of batch indices already confirmed by receiver on resume).
    */
-  async *streamBatches() {
+  async *streamBatches(skipBatches = null) {
+    const skipped = skipBatches instanceof Set ? skipBatches : new Set(Array.isArray(skipBatches) ? skipBatches : []);
+    let bytesAccounted = 0;
+
     for (let b = 0; b < this.plan.totalBatches; b++) {
       if (this.isCancelled) break;
       while (this.isPaused && !this.isCancelled) {
         await new Promise(r => setTimeout(r, 100));
       }
 
+      const startChunk = b * this.plan.chunksPerBatch;
+      const endChunk = Math.min(startChunk + this.plan.chunksPerBatch, this.plan.totalChunks);
+      const batchByteLen = Math.min(this.plan.batchSize, Math.max(0, this.file.size - b * this.plan.batchSize));
+
+      if (skipped.has(b)) {
+        bytesAccounted = Math.min(this.file.size, bytesAccounted + batchByteLen);
+        this.currentBatchIndex = b + 1;
+        this.currentChunkIndex = endChunk;
+        continue;
+      }
+
       const batch = await this.processBatch(b);
       this.currentBatchIndex = b + 1;
-      this.currentChunkIndex = Math.min((b + 1) * this.plan.chunksPerBatch, this.plan.totalChunks);
+      this.currentChunkIndex = endChunk;
 
-      const bytesProcessed = Math.min((b + 1) * this.plan.batchSize, this.file.size);
-      const percent = Math.min(100, Math.round((bytesProcessed / this.file.size) * 100));
+      bytesAccounted = Math.min(this.file.size, bytesAccounted + batchByteLen);
+      const percent = this.file.size > 0
+        ? Math.min(100, Math.round((bytesAccounted / this.file.size) * 100))
+        : 100;
 
       this.onProgress?.({
         percent,
@@ -235,7 +252,7 @@ export class StreamBatchSender {
         totalBatches: this.plan.totalBatches,
         currentChunk: this.currentChunkIndex,
         totalChunks: this.plan.totalChunks,
-        bytesProcessed,
+        bytesProcessed: bytesAccounted,
         totalBytes: this.file.size,
         chunkSize: this.plan.chunkSize,
         mode: this.plan.mode,
@@ -262,11 +279,18 @@ export class StreamBatchReceiver {
     this.onComplete = onComplete;
     this.onError = onError;
 
-    const size = fileMeta.size || fileMeta.original_size || 0;
+    const size = fileMeta.bundleSize || fileMeta.size || fileMeta.original_size || 0;
     this.plan = calculateTransferPlan(size, fileMeta.chunkSize);
     this.receivedBatches = new Map();
+    this.receivedBatchData = new Map();
+    this.receivedChunkData = new Map();
     this.receivedChunksBitmask = new Set();
+    this.pendingDiskBatches = new Map();
+    this.nextWriteBatchIndex = 0;
+    this.totalBatchesExpected = fileMeta.totalBatches || this.plan.totalBatches;
+    this.totalChunksExpected = fileMeta.totalChunks || this.plan.totalChunks;
     this.isCancelled = false;
+    this._finalized = false;
     this.fileHandle = null;
     this.writableStream = null;
     this.fallbackBuffers = [];
@@ -274,8 +298,16 @@ export class StreamBatchReceiver {
     this.bytesWritten = 0;
   }
 
+  setWritableStream(stream) {
+    this.writableStream = stream;
+    this.hasDirectDiskWrite = Boolean(stream);
+  }
+
   cancel() {
     this.isCancelled = true;
+    this.receivedBatchData.clear();
+    this.receivedChunkData.clear();
+    this.pendingDiskBatches.clear();
     this.closeDiskStream();
     this.onStatus?.('Receiver cancelled transfer.');
   }
@@ -303,34 +335,55 @@ export class StreamBatchReceiver {
   }
 
   /**
-   * Accept an incoming batch packet, verify checksum, decrypt, and write directly to disk
+   * Accept an incoming batch packet, verify checksum, decrypt, deduplicate, and store in order.
    */
   async acceptBatch(batchMeta, encryptedData) {
     if (this.isCancelled) return { cancelled: true };
 
     const { batchIndex, totalBatches, startChunk, endChunk, batchChecksum } = batchMeta;
+    const expectedTotalBatches = totalBatches || this.totalBatchesExpected;
+    this.totalBatchesExpected = expectedTotalBatches;
+
+    // Deduplicate already verified batch (prevents duplicate buffer appends on resume/retry)
+    if (this.receivedBatches.has(batchIndex)) {
+      return {
+        valid: true,
+        retry: false,
+        duplicate: true,
+        completed: this.receivedBatches.size >= expectedTotalBatches
+      };
+    }
 
     // Verify batch checksum
     const computedHash = await computeSHA256(encryptedData);
     if (batchChecksum && computedHash !== batchChecksum) {
-      const err = `Checksum mismatch on batch ${batchIndex}. Requesting retry.`;
-      this.onError?.(err);
       return { valid: false, retry: true, batchIndex };
     }
 
     // Decrypt batch
-    const decryptedBatch = await decryptChunkData(
-      encryptedData.buffer.slice(encryptedData.byteOffset, encryptedData.byteOffset + encryptedData.byteLength),
-      this.key,
-      this.baseIV,
-      batchIndex
-    );
+    let decryptedBatch;
+    try {
+      decryptedBatch = await decryptChunkData(
+        encryptedData.buffer.slice(encryptedData.byteOffset, encryptedData.byteOffset + encryptedData.byteLength),
+        this.key,
+        this.baseIV,
+        batchIndex
+      );
+    } catch (_) {
+      return { valid: false, retry: true, batchIndex };
+    }
 
-    // Write to disk stream or fallback buffer
+    // Store in ordered disk queue or ordered RAM map
     if (this.hasDirectDiskWrite && this.writableStream) {
-      await this.writableStream.write(decryptedBatch);
+      this.pendingDiskBatches.set(batchIndex, decryptedBatch);
+      while (this.pendingDiskBatches.has(this.nextWriteBatchIndex)) {
+        const nextBytes = this.pendingDiskBatches.get(this.nextWriteBatchIndex);
+        this.pendingDiskBatches.delete(this.nextWriteBatchIndex);
+        await this.writableStream.write(nextBytes);
+        this.nextWriteBatchIndex += 1;
+      }
     } else {
-      this.fallbackBuffers.push(decryptedBatch);
+      this.receivedBatchData.set(batchIndex, decryptedBatch);
     }
 
     // Mark chunks as received
@@ -341,26 +394,27 @@ export class StreamBatchReceiver {
     this.bytesWritten += decryptedBatch.byteLength;
 
     // Update Progress
-    const totalBytes = this.fileMeta.size || this.fileMeta.original_size || (this.plan.totalBatches * this.plan.batchSize);
-    const percent = Math.min(100, Math.round((this.bytesWritten / totalBytes) * 100));
+    const totalBytes = this.fileMeta.bundleSize || this.fileMeta.size || this.fileMeta.original_size || (expectedTotalBatches * this.plan.batchSize);
+    const percent = totalBytes > 0 ? Math.min(100, Math.round((this.bytesWritten / totalBytes) * 100)) : 100;
 
     this.onProgress?.({
       percent,
       currentBatch: this.receivedBatches.size,
-      totalBatches,
+      totalBatches: expectedTotalBatches,
       receivedChunks: this.receivedChunksBitmask.size,
-      totalChunks: this.plan.totalChunks,
+      totalChunks: this.totalChunksExpected,
       bytesWritten: this.bytesWritten,
       totalBytes,
       hasDirectDiskWrite: this.hasDirectDiskWrite
     });
 
     // Check completion
-    if (this.receivedBatches.size >= totalBatches) {
+    const completed = this.receivedBatches.size >= expectedTotalBatches;
+    if (completed) {
       await this.finalizeTransfer();
     }
 
-    return { valid: true, retry: false, completed: this.receivedBatches.size >= totalBatches };
+    return { valid: true, retry: false, completed };
   }
 
   /**
@@ -370,6 +424,17 @@ export class StreamBatchReceiver {
     if (this.isCancelled) return { cancelled: true };
 
     const { chunkIndex, totalChunks, checksum, encryptedChecksum } = chunkMeta;
+    const expectedTotalChunks = totalChunks || this.totalChunksExpected;
+    this.totalChunksExpected = expectedTotalChunks;
+
+    if (this.receivedChunksBitmask.has(chunkIndex)) {
+      return {
+        valid: true,
+        retry: false,
+        duplicate: true,
+        completed: this.receivedChunksBitmask.size >= expectedTotalChunks
+      };
+    }
 
     // Verify encrypted checksum
     if (encryptedChecksum) {
@@ -380,12 +445,17 @@ export class StreamBatchReceiver {
     }
 
     // Decrypt chunk
-    const decryptedChunk = await decryptChunkData(
-      encryptedData.buffer.slice(encryptedData.byteOffset, encryptedData.byteOffset + encryptedData.byteLength),
-      this.key,
-      this.baseIV,
-      chunkIndex
-    );
+    let decryptedChunk;
+    try {
+      decryptedChunk = await decryptChunkData(
+        encryptedData.buffer.slice(encryptedData.byteOffset, encryptedData.byteOffset + encryptedData.byteLength),
+        this.key,
+        this.baseIV,
+        chunkIndex
+      );
+    } catch (_) {
+      return { valid: false, retry: true, chunkIndex };
+    }
 
     // Verify raw checksum if provided
     if (checksum) {
@@ -395,33 +465,40 @@ export class StreamBatchReceiver {
       }
     }
 
-    // Write to disk stream or fallback buffer
+    // Write to disk stream or ordered map
     if (this.hasDirectDiskWrite && this.writableStream) {
-      await this.writableStream.write(decryptedChunk);
+      this.pendingDiskBatches.set(chunkIndex, decryptedChunk);
+      while (this.pendingDiskBatches.has(this.nextWriteBatchIndex)) {
+        const nextBytes = this.pendingDiskBatches.get(this.nextWriteBatchIndex);
+        this.pendingDiskBatches.delete(this.nextWriteBatchIndex);
+        await this.writableStream.write(nextBytes);
+        this.nextWriteBatchIndex += 1;
+      }
     } else {
-      this.fallbackBuffers.push(decryptedChunk);
+      this.receivedChunkData.set(chunkIndex, decryptedChunk);
     }
 
     this.receivedChunksBitmask.add(chunkIndex);
     this.bytesWritten += decryptedChunk.byteLength;
 
-    const totalBytes = this.fileMeta.size || this.fileMeta.original_size || (totalChunks * (this.plan.chunkSize || CHUNK_SIZE));
-    const percent = Math.min(100, Math.round((this.bytesWritten / totalBytes) * 100));
+    const totalBytes = this.fileMeta.bundleSize || this.fileMeta.size || this.fileMeta.original_size || (expectedTotalChunks * (this.plan.chunkSize || CHUNK_SIZE));
+    const percent = totalBytes > 0 ? Math.min(100, Math.round((this.bytesWritten / totalBytes) * 100)) : 100;
 
     this.onProgress?.({
       percent,
       currentChunk: this.receivedChunksBitmask.size,
-      totalChunks,
+      totalChunks: expectedTotalChunks,
       bytesWritten: this.bytesWritten,
       totalBytes,
       hasDirectDiskWrite: this.hasDirectDiskWrite
     });
 
-    if (this.receivedChunksBitmask.size >= totalChunks) {
+    const completed = this.receivedChunksBitmask.size >= expectedTotalChunks;
+    if (completed) {
       await this.finalizeTransfer();
     }
 
-    return { valid: true, retry: false, completed: this.receivedChunksBitmask.size >= totalChunks };
+    return { valid: true, retry: false, completed };
   }
 
   /**
@@ -429,7 +506,7 @@ export class StreamBatchReceiver {
    */
   getMissingBatches() {
     const missing = [];
-    for (let b = 0; b < this.plan.totalBatches; b++) {
+    for (let b = 0; b < this.totalBatchesExpected; b++) {
       if (!this.receivedBatches.has(b)) {
         missing.push(b);
       }
@@ -439,7 +516,7 @@ export class StreamBatchReceiver {
 
   getMissingChunks() {
     const missing = [];
-    for (let c = 0; c < this.plan.totalChunks; c++) {
+    for (let c = 0; c < this.totalChunksExpected; c++) {
       if (!this.receivedChunksBitmask.has(c)) {
         missing.push(c);
       }
@@ -451,20 +528,42 @@ export class StreamBatchReceiver {
    * Finalize transfer, verify end-to-end SHA-256, and close disk streams
    */
   async finalizeTransfer() {
+    if (this._finalized) return;
+    this._finalized = true;
     await this.closeDiskStream();
 
     let finalBlob = null;
     let finalSHA256 = null;
 
-    if (!this.hasDirectDiskWrite && this.fallbackBuffers.length > 0) {
-      finalBlob = new Blob(this.fallbackBuffers, {
+    if (!this.hasDirectDiskWrite) {
+      const orderedBuffers = [];
+      if (this.receivedBatchData.size > 0) {
+        for (let b = 0; b < this.totalBatchesExpected; b++) {
+          const part = this.receivedBatchData.get(b);
+          if (part) orderedBuffers.push(part);
+        }
+      } else if (this.receivedChunkData.size > 0) {
+        for (let c = 0; c < this.totalChunksExpected; c++) {
+          const part = this.receivedChunkData.get(c);
+          if (part) orderedBuffers.push(part);
+        }
+      } else if (this.fallbackBuffers.length > 0) {
+        orderedBuffers.push(...this.fallbackBuffers);
+      }
+
+      finalBlob = new Blob(orderedBuffers, {
         type: this.fileMeta.type || this.fileMeta.mime_type || 'application/octet-stream'
       });
+      this.receivedBatchData.clear();
+      this.receivedChunkData.clear();
+      this.fallbackBuffers = [];
+
       const fullBuffer = await finalBlob.arrayBuffer();
       finalSHA256 = await computeSHA256(new Uint8Array(fullBuffer));
     }
 
     if (this.fileMeta.sha256 && finalSHA256 && this.fileMeta.sha256 !== finalSHA256) {
+      this._finalized = false;
       this.onError?.('Final SHA-256 integrity verification failed.');
       return;
     }

@@ -2,22 +2,17 @@ import React, { useState, useEffect } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import {
   CheckCircle2, Copy, Trash2, Plus, Flame, Key, Clock,
-  ShieldCheck, Eye, FileText, Check, Shield, QrCode, Maximize2
+  Eye, FileText, QrCode, Radio, ShieldCheck, Share2
 } from 'lucide-react';
 import { formatBytes } from '../../utils/format';
 import { copyToClipboard } from '../../utils/clipboard';
+import { getSyncedRemainingMs, formatCountdownClock } from '../../utils/expiry';
 import { FileCategoryIcon } from '../common/FileCategoryIcon';
 import { QRCodeModal } from './QRCodeModal';
 
 /**
  * ShareResultCard Component
- * Primary Responsibility: Active Sender Dashboard Card rendered after successful upload.
- * Displays clean, organized telemetry boxes focused on the 6-Digit OTP Transfer Code:
- * 1. File Details & In-Browser Preview
- * 2. 6-Digit Transfer Code (Copy)
- * 3. Expiry Countdown (Live animated timer)
- * 4. Transfer Security & Zero-Knowledge Verification
- * Note: Users never see download counts, download history, or internal transfer statistics.
+ * Clean, synchronized sender dashboard rendered once a transfer session is active.
  */
 export function ShareResultCard({
   result,
@@ -28,264 +23,270 @@ export function ShareResultCard({
   onCancel,
   isCancelling,
   onPreviewFile,
-  p2pState = 'idle'
+  p2pState = 'idle',
+  p2pStatus = '',
+  p2pMode = 'detecting',
+  p2pProgress = null,
+  p2pSync = null
 }) {
   const [now, setNow] = useState(Date.now());
   const [showQRModal, setShowQRModal] = useState(false);
   const [confirmPurge, setConfirmPurge] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+
+  const isP2PBurnedOrDone = Boolean(result?.isP2P && (p2pState === 'burned' || p2pState === 'complete'));
 
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
+    if (isP2PBurnedOrDone) return undefined;
+    const timer = setInterval(() => setNow(Date.now()), 500);
     return () => clearInterval(timer);
-  }, []);
+  }, [isP2PBurnedOrDone]);
 
   useEffect(() => {
-    if (!confirmPurge) return;
+    if (!confirmPurge) return undefined;
     const t = setTimeout(() => setConfirmPurge(false), 4000);
     return () => clearTimeout(t);
   }, [confirmPurge]);
 
   if (!result) return null;
 
-  const isBurn = Boolean(result.burnOnRead ?? result.burn_on_read) || result.maxDownloads === 1;
-  const expiresAtVal = result.expiresAt || result.expires_at;
-  const createdAtVal = result.createdAt || result.created_at;
-  const expiresTimestamp = expiresAtVal ? new Date(expiresAtVal).getTime() : 0;
-  const createdTimestamp = createdAtVal ? new Date(createdAtVal).getTime() : 0;
-  const remainingMillis = Math.max(0, expiresTimestamp - now);
-  const totalSeconds = Math.floor(remainingMillis / 1000);
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  const isExpired = remainingMillis <= 0;
+  const expiresAtVal = (result.isP2P && p2pSync?.expiresAt) || result.expiresAt || result.expires_at;
+  const clockOffsetMs = (result.isP2P && typeof p2pSync?.clockOffsetMs === 'number')
+    ? p2pSync.clockOffsetMs
+    : (result.clockOffsetMs || 0);
+
+  const remainingMs = getSyncedRemainingMs(expiresAtVal, clockOffsetMs, now);
+  const totalSeconds = Math.ceil(remainingMs / 1000);
+  const isExpired = Boolean(
+    !isP2PBurnedOrDone && ((result.isP2P && p2pState === 'expired') || (expiresAtVal && remainingMs <= 0))
+  );
 
   const initialDuration = Math.max(
     15,
-    expiresTimestamp && createdTimestamp && expiresTimestamp > createdTimestamp
-      ? Math.round((expiresTimestamp - createdTimestamp) / 1000)
-      : (Number(result.expiry_seconds) || Number(result.expiryHours) || 60)
+    Number(result.expirySeconds || result.expiry_seconds) || 60
   );
+  const progressPercent = isP2PBurnedOrDone
+    ? 0
+    : isExpired
+    ? 0
+    : Math.max(0, Math.min(100, (remainingMs / (initialDuration * 1000)) * 100));
 
+  const qrValue = (shareUrl && shareUrl.startsWith('http'))
+    ? shareUrl
+    : (typeof window !== 'undefined'
+        ? `${window.location.origin}/download?code=${encodeURIComponent(result.transferCode || result.fileId || '')}`
+        : (result.transferCode || ''));
 
+  const handleCopyLink = async () => {
+    if (!qrValue) return;
+    const ok = await copyToClipboard(qrValue);
+    if (ok) {
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 2000);
+    }
+  };
 
   return (
-    <div className="upload-result sender-dashboard animate-in" role="region" aria-label="Sender Transfer Dashboard">
-      {/* Success Banner */}
-      <div className="result-header-banner">
+    <div className="upload-result sender-dashboard animate-in" role="region" aria-label="Active Share Dashboard">
+      {/* Status Banner */}
+      <div className={`result-header-banner ${isExpired ? 'banner-expired' : isP2PBurnedOrDone ? 'banner-burned' : ''}`}>
         <div className="result-success-icon-wrap">
-          <CheckCircle2 size={28} className="result-success-icon" />
+          {result.isP2P ? (
+            <Radio size={22} className="result-success-icon" />
+          ) : (
+            <CheckCircle2 size={22} className="result-success-icon" />
+          )}
         </div>
         <div className="result-header-text">
-          <h3 className="result-title">Encrypted &amp; Ready to Share!</h3>
+          <div className="result-title-row">
+            <h3 className="result-title">
+              {isP2PBurnedOrDone
+                ? 'Delivered & Burned'
+                : isExpired
+                ? 'Transfer Expired'
+                : result.isP2P
+                ? 'Direct P2P Ready'
+                : 'Encrypted & Ready'}
+            </h3>
+            <span className={`badge ${isP2PBurnedOrDone ? 'badge-emerald' : isExpired ? 'badge-slate' : result.isP2P ? 'badge-primary' : 'badge-amber'}`}>
+              {isP2PBurnedOrDone ? 'Burned' : isExpired ? 'Expired' : result.isP2P ? (p2pMode !== 'detecting' ? p2pMode.toUpperCase() : 'P2P') : 'Burn-After-Read'}
+            </span>
+          </div>
           <p className="result-subtitle">
-            Your file was encrypted in your browser with zero server keys. Share the 6-digit code below to transfer.
+            {isP2PBurnedOrDone
+              ? 'Transfer verified on recipient device and session closed.'
+              : isExpired
+              ? 'Time limit reached. Access disabled and data purged.'
+              : result.isP2P
+              ? (p2pStatus || 'Keep this tab open until recipient completes transfer.')
+              : 'Share the 6-digit OTP or QR code. Auto-deletes after download or expiry.'}
           </p>
         </div>
       </div>
 
-      {/* Burn After Read Alert */}
-      {isBurn && (
-        <div className="burn-banner">
-          <Flame size={20} className="burn-icon" />
-          <div>
-            <strong className="burn-title">Burn After Read Active</strong>
-            <span className="burn-copy">
-              Permanently self-destructs and unlinks from server disk immediately once downloaded.
+      {/* Live P2P Transfer Progress */}
+      {result.isP2P && p2pProgress && !isExpired && (
+        <div className="p2p-live-bar">
+          <div className="p2p-live-bar-top">
+            <span>Streaming to peer</span>
+            <span className="tabular-nums">
+              {p2pProgress.percent || 0}%
+              {p2pProgress.speedBytesPerSec > 0 ? ` • ${formatBytes(p2pProgress.speedBytesPerSec)}/s` : ''}
             </span>
+          </div>
+          <div className="dashboard-progress-track">
+            <div
+              className="dashboard-progress-fill"
+              style={{ width: `${Math.min(100, Math.max(0, p2pProgress.percent || 0))}%` }}
+            />
           </div>
         </div>
       )}
 
-      {/* ── ORGANIZED SENDER TELEMETRY BOXES (4 CLEAN CARDS) ── */}
-      <div className="sender-dashboard-grid-7 sender-dashboard-grid-4">
-        {/* BOX 1: FILE DETAILS & PREVIEW */}
-        <div className="dashboard-box box-file-preview">
+      {/* 3-Card Clean Grid */}
+      <div className="sender-dashboard-grid-3">
+        {/* Card 1: 6-Digit Code & QR */}
+        <div className="dashboard-box">
           <div className="dashboard-box-header">
             <div className="box-header-title">
-              <FileText size={16} className="box-header-icon" />
-              <span>1. File Details</span>
+              <Key size={15} className="box-header-icon" />
+              <span>Transfer Code</span>
             </div>
-            <span className="badge badge-slate">
-              {result.fileCount > 1 ? `${result.fileCount} Files Bundle` : 'Single File'}
-            </span>
+            <span className="badge badge-emerald">6-Digit OTP</span>
           </div>
-          <div className="box-preview-content">
-            <div className="preview-thumb-wrap">
-              <FileCategoryIcon fileName={result.originalName} size={28} />
-            </div>
-            <div className="preview-info-text">
-              <strong className="preview-filename" title={result.originalName}>
-                {result.originalName}
-              </strong>
-              <span className="preview-filesize">
-                {formatBytes(result.originalSize)} • AES-256 Encrypted
-              </span>
-            </div>
-          </div>
-          {onPreviewFile && (
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm box-preview-btn"
-              onClick={onPreviewFile}
-              title="Inspect file contents in browser"
-            >
-              <Eye size={13} /> View File Preview
-            </button>
-          )}
-        </div>
 
-        {/* BOX 2: 10-DIGIT TRANSFER CODE & SENDER QR */}
-        <div className="dashboard-box box-transfer-code">
-          <div className="dashboard-box-header">
-            <div className="box-header-title">
-              <Key size={16} className="box-header-icon" />
-              <span>2. Transfer Code &amp; QR</span>
-            </div>
-            <span className="badge badge-emerald">6 Digits</span>
-          </div>
           <div className="dashboard-code-display">
-            <span className="dashboard-code-text">{result.transferCode}</span>
+            <span className="dashboard-code-text tabular-nums">{result.transferCode}</span>
           </div>
 
-          {/* Sender QR Code Display */}
           <div
             className="sender-qr-inline-card"
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              justifyContent: 'center',
-              padding: '12px',
-              margin: '10px 0',
-              background: 'var(--bg-subtle, #f8fafc)',
-              borderRadius: '12px',
-              border: '1px solid var(--border-default, #e2e8f0)',
-              position: 'relative'
+            onClick={() => setShowQRModal(true)}
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                setShowQRModal(true);
+              }
             }}
+            aria-label="Expand QR code"
           >
-            <div
-              style={{
-                padding: '8px',
-                background: '#ffffff',
-                borderRadius: '8px',
-                boxShadow: '0 2px 8px rgba(0,0,0,0.06)',
-                cursor: 'pointer'
-              }}
-              onClick={() => setShowQRModal(true)}
-              title="Click to expand QR Code"
-            >
+            <div className="sender-qr-frame">
               <QRCodeSVG
-                value={
-                  (shareUrl && shareUrl.startsWith('http'))
-                    ? shareUrl
-                    : (typeof window !== 'undefined'
-                        ? `${window.location.origin}/download?code=${encodeURIComponent(result.transferCode || result.fileId || '')}`
-                        : (result.transferCode || ''))
-                }
-                size={130}
+                value={qrValue}
+                size={112}
                 bgColor="#ffffff"
                 fgColor="#0f172a"
-                level="H"
+                level="M"
                 includeMargin={false}
               />
             </div>
-            <button
-              type="button"
-              className="btn btn-ghost btn-xs"
-              onClick={() => setShowQRModal(true)}
-              style={{ marginTop: 6, fontSize: '0.78rem', color: 'var(--accent, #0066ff)' }}
-              title="Expand QR Code full screen"
-            >
-              <QrCode size={13} /> View / Expand QR
-            </button>
+            <span className="sender-qr-expand-hint">
+              <QrCode size={13} /> Tap to expand QR
+            </span>
           </div>
 
-          <div className="dashboard-code-actions-row" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              className="btn btn-primary btn-md box-copy-btn"
-              onClick={onCopy}
-              style={{ flex: 1 }}
-              title="Copy 6-digit code to clipboard"
-            >
-              {copied ? (
-                <>
-                  <CheckCircle2 size={16} /> Copied!
-                </>
-              ) : (
-                <>
-                  <Copy size={16} /> Copy Code
-                </>
-              )}
+          <div className="dashboard-code-actions-row">
+            <button type="button" className="btn btn-primary btn-sm" onClick={onCopy}>
+              {copied ? <CheckCircle2 size={14} /> : <Copy size={14} />}
+              {copied ? 'Copied' : 'Copy Code'}
+            </button>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={handleCopyLink}>
+              {copiedLink ? <CheckCircle2 size={14} /> : <Share2 size={14} />}
+              {copiedLink ? 'Copied' : 'Copy Link'}
             </button>
           </div>
-          <span className="dashboard-box-hint">
-            Scan QR code or enter this 6-digit code on recipient device to receive file.
-          </span>
         </div>
 
-        {/* BOX 3: EXPIRY COUNTDOWN */}
-        <div className="dashboard-box box-expiry-time">
+        {/* Card 2: Synchronized Expiry Countdown */}
+        <div className="dashboard-box">
           <div className="dashboard-box-header">
             <div className="box-header-title">
-              <Clock size={16} className="box-header-icon" />
-              <span>3. Expiry Countdown</span>
+              <Clock size={15} className="box-header-icon" />
+              <span>Expiry Countdown</span>
             </div>
-            <span className={`badge ${totalSeconds < 15 ? 'badge-amber' : 'badge-primary'}`}>
-              {isExpired ? 'Expired' : totalSeconds >= 60 ? `${minutes}m ${seconds > 0 ? `${seconds}s ` : ''}Left` : `${totalSeconds}s Left`}
+            <span className={`badge ${isP2PBurnedOrDone ? 'badge-emerald' : isExpired ? 'badge-slate' : totalSeconds <= 15 ? 'badge-amber' : 'badge-primary'}`}>
+              {isP2PBurnedOrDone ? 'Delivered' : isExpired ? 'Expired' : 'Synced'}
             </span>
           </div>
-          <div className="dashboard-metric-hero">
-            <Clock size={20} className={totalSeconds < 15 ? 'text-warning' : 'text-primary'} />
-            <span className={`hero-val ${totalSeconds < 15 ? 'text-warning' : ''}`}>
-              {isExpired ? '00:00' : `${minutes > 0 ? `${minutes}m ` : ''}${seconds < 10 ? '0' : ''}${seconds}s`}
+
+          <div className="dashboard-metric-hero tabular-nums">
+            <Clock size={20} className={isP2PBurnedOrDone ? 'text-success' : isExpired || totalSeconds <= 15 ? 'text-warning' : 'text-primary'} />
+            <span className={`hero-val ${!isP2PBurnedOrDone && totalSeconds <= 15 ? 'text-warning' : ''}`}>
+              {isP2PBurnedOrDone
+                ? 'Burned'
+                : isExpired
+                ? '0:00'
+                : formatCountdownClock(totalSeconds)}
             </span>
           </div>
+
           <p className="dashboard-metric-subtext">
-            {isExpired
-              ? 'File expired & automatically erased from server.'
-              : 'Auto-destructs strictly when countdown reaches zero.'}
+            {isP2PBurnedOrDone
+              ? 'Delivered and erased from active memory.'
+              : isExpired
+              ? 'Session closed automatically at 0:00.'
+              : 'Synchronized across sender and receiver.'}
           </p>
+
           <div className="dashboard-progress-track">
             <div
               className="dashboard-progress-fill"
               style={{
-                width: `${Math.max(0, Math.min(100, (totalSeconds / initialDuration) * 100))}%`,
-                backgroundColor: totalSeconds < 15 ? 'var(--warning-fg)' : 'var(--accent)'
+                width: `${progressPercent}%`,
+                backgroundColor: totalSeconds <= 15 ? 'var(--warning)' : 'var(--accent)'
               }}
             />
           </div>
         </div>
 
-        {/* BOX 4: TRANSFER STATUS & ZERO-KNOWLEDGE SECURITY */}
-        <div className="dashboard-box box-transfer-status">
+        {/* Card 3: File Details & Security */}
+        <div className="dashboard-box">
           <div className="dashboard-box-header">
             <div className="box-header-title">
-              <ShieldCheck size={16} className="box-header-icon" />
-              <span>4. Security &amp; Privacy</span>
+              <FileText size={15} className="box-header-icon" />
+              <span>Payload</span>
             </div>
-            <span className="badge badge-emerald">Protected</span>
+            <span className="badge badge-slate">
+              {result.fileCount > 1 ? `${result.fileCount} Files` : '1 File'}
+            </span>
           </div>
-          <div className="dashboard-status-list">
-            <div className="status-item-row">
-              <Check size={14} className="text-success" />
-              <span>AES-256-GCM Zero-Knowledge</span>
+
+          <div className="box-preview-content">
+            <div className="preview-thumb-wrap">
+              <FileCategoryIcon fileName={result.originalName} size={22} />
             </div>
-            <div className="status-item-row">
-              <Check size={14} className="text-success" />
-              <span>Keys never leave your device</span>
-            </div>
-            <div className="status-item-row">
-              <Check size={14} className="text-success" />
-              <span>Self-destructs on download</span>
+            <div className="preview-info-text">
+              <strong className="preview-filename" title={result.originalName}>
+                {result.originalName}
+              </strong>
+              <span className="preview-filesize">{formatBytes(result.originalSize)}</span>
             </div>
           </div>
-          <span className="dashboard-box-hint">
-            State: {isExpired ? 'Expired' : 'Active & Ready for Recipient'}
-          </span>
+
+          <div className="payload-security-tags">
+            <span className="payload-tag">
+              <ShieldCheck size={13} className="text-success" /> AES-256-GCM
+            </span>
+            <span className="payload-tag">
+              <Flame size={13} className="text-amber-500" /> Burn-After-Read
+            </span>
+          </div>
+
+          {onPreviewFile && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm box-preview-btn"
+              onClick={onPreviewFile}
+            >
+              <Eye size={13} /> Preview File
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Sender Actions Footer */}
+      {/* Footer Actions */}
       <div className="result-actions-footer">
         <button
           type="button"
@@ -299,19 +300,13 @@ export function ShareResultCard({
           }}
           disabled={isCancelling}
           className="btn btn-danger btn-md"
-          title="Permanently remove file from server immediately"
         >
-          <Trash2 size={16} />
-          {isCancelling ? 'Purging...' : confirmPurge ? 'Click Again to Confirm Purge' : 'Cancel & Purge File Now'}
+          <Trash2 size={15} />
+          {isCancelling ? 'Purging...' : confirmPurge ? 'Tap Again to Purge' : 'Cancel & Purge'}
         </button>
 
-        <button
-          type="button"
-          onClick={onNewUpload}
-          className="btn btn-primary btn-md"
-          title="Start sending another file"
-        >
-          <Plus size={16} /> Send Another File
+        <button type="button" onClick={onNewUpload} className="btn btn-primary btn-md">
+          <Plus size={15} /> Send Another
         </button>
       </div>
 

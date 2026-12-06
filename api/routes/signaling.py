@@ -9,8 +9,9 @@ import re
 import threading
 import time
 from flask import request
-from flask_socketio import SocketIO, join_room, leave_room, emit
+from flask_socketio import SocketIO, join_room, leave_room, close_room, emit
 from api.config import (
+    ALLOWED_EXPIRY_SECONDS,
     DEFAULT_P2P_ROOM_TTL_SECONDS,
     MAX_P2P_ROOM_TTL_SECONDS,
     MAX_SYSTEM_USERS,
@@ -19,12 +20,24 @@ from api.config import (
 from api.rate_limit import RateLimiter
 
 _rooms_lock = threading.Lock()
+_rooms_cond = threading.Condition(_rooms_lock)
+_closing_rooms: set[str] = set()
 active_rooms = {}
+_burned_rooms: dict[str, float] = {}
+_expired_rooms: dict[str, float] = {}
+_TOMBSTONE_TTL_SECONDS = 900.0  # 15 minutes
+_IN_TRANSFER_GRACE_SECONDS = 300.0  # Allow active stream up to 5 min to complete burn-on-read
 _join_limiter = RateLimiter()
 _ROOM_ID_RE = re.compile(r"^[0-9a-fA-F]{8,32}$")
 _MAX_ROOM_MEMBERS = 2
+_ALLOWED_EXPIRY_SET = frozenset(ALLOWED_EXPIRY_SECONDS)
 _ALLOWED_SDP_TYPES = frozenset({"offer", "answer", "pranswer", "rollback"})
-_ALLOWED_META_KEYS = frozenset({"fileName", "fileSize", "fileCount", "mimeType", "transferId", "expiresAt", "ttlSeconds"})
+_ALLOWED_META_KEYS = frozenset({
+    "fileName", "fileSize", "bundleSize", "fileCount", "mimeType", "transferId",
+    "expiresAt", "ttlSeconds", "serverNow", "remainingSeconds", "burnOnRead",
+    "iv", "salt", "wrappedKey", "wrapIV",
+    "isBundle", "chunkSize", "totalChunks", "originalName", "originalSize",
+})
 
 
 def _valid_room(room) -> str:
@@ -42,32 +55,134 @@ def _client_ip() -> str:
     return request.remote_addr or "unknown"
 
 
-def _parse_ttl_seconds(raw_ttl) -> int:
+def _parse_ttl_seconds(raw_ttl) -> int | None:
     if raw_ttl is None or raw_ttl == "":
-        return max(0, min(DEFAULT_P2P_ROOM_TTL_SECONDS, MAX_P2P_ROOM_TTL_SECONDS))
+        return None
     try:
         val = int(raw_ttl)
     except (TypeError, ValueError):
-        return 0
-    if val <= 0:
-        return 0
-    return max(15, min(val, MAX_P2P_ROOM_TTL_SECONDS))
+        return None
+    if val not in _ALLOWED_EXPIRY_SET:
+        return None
+    return val
+
+
+def _prune_tombstones_locked(now: float):
+    for store in (_burned_rooms, _expired_rooms):
+        stale = [k for k, ts in store.items() if (now - ts) > _TOMBSTONE_TTL_SECONDS]
+        for k in stale:
+            del store[k]
 
 
 def _prune_expired_rooms_locked(now: float) -> list[str]:
+    _prune_tombstones_locked(now)
     expired = [
         room_id
         for room_id, room_data in active_rooms.items()
-        if room_data.get("expires_at") is not None and now >= room_data["expires_at"]
+        if room_data.get("expires_at") is not None
+        and (
+            (not room_data.get("in_transfer") and now >= room_data["expires_at"])
+            or (room_data.get("in_transfer") and now >= room_data["expires_at"] + _IN_TRANSFER_GRACE_SECONDS)
+        )
     ]
     for room_id in expired:
         del active_rooms[room_id]
+        _expired_rooms[room_id] = now
+        _closing_rooms.add(room_id)
     return expired
 
 
+def get_room_status(room_id: str) -> dict:
+    """Return current signaling room state without throwing 404."""
+    room = _valid_room(room_id)
+    now = time.time()
+    now_iso = _format_expires_iso(now)
+    if not room:
+        return {
+            "room": "",
+            "active": False,
+            "expired": False,
+            "burned": False,
+            "peer_count": 0,
+            "ttl_seconds": 0,
+            "expires_at": None,
+            "server_now": now_iso,
+            "remaining_seconds": None,
+        }
+
+    with _rooms_lock:
+        _prune_expired_rooms_locked(now)
+        room_data = active_rooms.get(room)
+        if room_data:
+            exp_ts = room_data.get("expires_at")
+            rem = max(0.0, exp_ts - now) if exp_ts is not None else None
+            return {
+                "room": room,
+                "active": True,
+                "expired": False,
+                "burned": False,
+                "peer_count": len(room_data.get("members", [])),
+                "ttl_seconds": room_data.get("ttl_seconds", 0),
+                "expires_at": _format_expires_iso(exp_ts),
+                "server_now": now_iso,
+                "remaining_seconds": rem,
+            }
+        is_burned = room in _burned_rooms
+        is_expired = room in _expired_rooms
+
+    return {
+        "room": room,
+        "active": False,
+        "expired": is_expired,
+        "burned": is_burned,
+        "peer_count": 0,
+        "ttl_seconds": 0,
+        "expires_at": None,
+        "server_now": now_iso,
+        "remaining_seconds": 0.0 if (is_expired or is_burned) else None,
+    }
+
+
+def sweep_expired_rooms(socketio: SocketIO | None):
+    """Background sweep to notify idle rooms when their TTL expires."""
+    now = time.time()
+    with _rooms_lock:
+        expired = _prune_expired_rooms_locked(now)
+    if not expired or not socketio:
+        with _rooms_cond:
+            for room_id in expired:
+                _closing_rooms.discard(room_id)
+            _rooms_cond.notify_all()
+        return
+    try:
+        for room_id in expired:
+            try:
+                socketio.emit("room_expired", {"room": room_id, "reason": "time_limit_expired"}, to=room_id)
+                socketio.server.close_room(room_id, namespace="/")
+            except Exception:
+                pass
+    finally:
+        with _rooms_cond:
+            for room_id in expired:
+                _closing_rooms.discard(room_id)
+            _rooms_cond.notify_all()
+
+
 def _emit_room_expired(rooms: list[str]):
-    for room_id in rooms:
-        emit("room_expired", {"room": room_id, "reason": "time_limit_expired"}, to=room_id)
+    if not rooms:
+        return
+    try:
+        for room_id in rooms:
+            emit("room_expired", {"room": room_id, "reason": "time_limit_expired"}, to=room_id)
+            try:
+                close_room(room_id)
+            except Exception:
+                pass
+    finally:
+        with _rooms_cond:
+            for room_id in rooms:
+                _closing_rooms.discard(room_id)
+            _rooms_cond.notify_all()
 
 
 def _check_member_active(room: str, sid: str) -> tuple[bool, list[str]]:
@@ -113,15 +228,39 @@ def register_signaling_handlers(socketio: SocketIO):
             return
 
         now = time.time()
-        requested_ttl = _parse_ttl_seconds(data.get("ttl_seconds") or data.get("ttlSeconds"))
+        raw_ttl = data.get("ttl_seconds") if "ttl_seconds" in data else data.get("ttlSeconds")
+        requested_ttl = _parse_ttl_seconds(raw_ttl)
 
-        with _rooms_lock:
+        if role == "sender" and requested_ttl is None:
+            emit("room_error", {
+                "room": room,
+                "reason": "invalid_ttl",
+                "detail": "Expiry countdown is required. Choose 15s, 30s, 45s, 54s, 1 min, 2 min, or 3 min."
+            })
+            return
+
+        with _rooms_cond:
+            while room in _closing_rooms:
+                _rooms_cond.wait(timeout=1.0)
             expired = _prune_expired_rooms_locked(now)
-            if room in expired:
-                # Notify below after releasing lock
-                expired_target = room
-            else:
-                expired_target = None
+            expired_target = room if room in expired else None
+            is_already_burned = room in _burned_rooms and room not in active_rooms
+            is_already_expired = room in _expired_rooms and room not in active_rooms
+
+        # Notify and close Socket.IO membership for all expired rooms before admitting new members
+        _emit_room_expired(expired)
+
+        if role == "receiver":
+            if is_already_burned:
+                emit("transfer_burned", {"room": room, "reason": "burn_after_read"})
+                return
+            if expired_target == room or is_already_expired:
+                emit("room_expired", {"room": room, "reason": "time_limit_expired"})
+                return
+
+        with _rooms_cond:
+            while room in _closing_rooms:
+                _rooms_cond.wait(timeout=1.0)
 
             # Enforce configured system user capacity across signaling
             total_active_peers = sum(len(r.get("members", [])) for r in active_rooms.values())
@@ -131,10 +270,10 @@ def register_signaling_handlers(socketio: SocketIO):
                 return
 
             if room not in active_rooms:
-                if expired_target == room and role == "receiver":
-                    emit("room_expired", {"room": room, "reason": "time_limit_expired"})
-                    return
-                expires_at = (now + requested_ttl) if (requested_ttl > 0 and role == "sender") else None
+                if role == "sender":
+                    _burned_rooms.pop(room, None)
+                    _expired_rooms.pop(room, None)
+                expires_at = (now + requested_ttl) if (requested_ttl and role == "sender") else None
                 active_rooms[room] = {
                     "members": [],
                     "creator_sid": request.sid if role == "sender" else None,
@@ -142,11 +281,16 @@ def register_signaling_handlers(socketio: SocketIO):
                     "created_at": now,
                     "ttl_seconds": requested_ttl if role == "sender" else 0,
                     "expires_at": expires_at,
+                    "in_transfer": False,
                 }
-            elif role == "sender" and active_rooms[room].get("creator_sid") in (None, request.sid) and requested_ttl > 0:
-                active_rooms[room]["creator_sid"] = request.sid
-                active_rooms[room]["ttl_seconds"] = requested_ttl
-                active_rooms[room]["expires_at"] = now + requested_ttl
+            elif role == "sender" and requested_ttl:
+                # Preserve original expires_at on sender reconnect so countdown stays synchronized
+                if active_rooms[room].get("expires_at") is None:
+                    active_rooms[room]["creator_sid"] = request.sid
+                    active_rooms[room]["ttl_seconds"] = requested_ttl
+                    active_rooms[room]["expires_at"] = now + requested_ttl
+                elif active_rooms[room].get("creator_sid") in (None, request.sid):
+                    active_rooms[room]["creator_sid"] = request.sid
 
             room_data = active_rooms[room]
             if request.sid not in room_data["members"]:
@@ -158,9 +302,9 @@ def register_signaling_handlers(socketio: SocketIO):
             member_count = len(room_data["members"])
             meta = room_data["meta"]
             ttl_seconds = room_data.get("ttl_seconds", 0)
-            expires_iso = _format_expires_iso(room_data.get("expires_at"))
-
-        _emit_room_expired([r for r in expired if r != room])
+            exp_ts = room_data.get("expires_at")
+            expires_iso = _format_expires_iso(exp_ts)
+            remaining_secs = max(0.0, exp_ts - now) if exp_ts is not None else None
 
         join_room(room)
         emit("room_joined", {
@@ -170,6 +314,8 @@ def register_signaling_handlers(socketio: SocketIO):
             "meta": meta,
             "ttl_seconds": ttl_seconds,
             "expires_at": expires_iso,
+            "server_now": _format_expires_iso(now),
+            "remaining_seconds": remaining_secs,
         }, to=room)
 
     @socketio.on("webrtc_offer")
@@ -253,12 +399,74 @@ def register_signaling_handlers(socketio: SocketIO):
             room_data = active_rooms.get(room)
             if not room_data or request.sid not in room_data.get("members", []):
                 ok = False
+                expires_iso = None
+                remaining_secs = None
             else:
+                exp_ts = room_data.get("expires_at")
+                expires_iso = _format_expires_iso(exp_ts)
+                remaining_secs = max(0.0, exp_ts - now) if exp_ts is not None else None
+                if expires_iso:
+                    clean_meta["expiresAt"] = expires_iso
+                if room_data.get("ttl_seconds"):
+                    clean_meta["ttlSeconds"] = room_data["ttl_seconds"]
+                clean_meta["serverNow"] = _format_expires_iso(now)
+                if remaining_secs is not None:
+                    clean_meta["remainingSeconds"] = remaining_secs
                 room_data["meta"] = clean_meta
                 ok = True
         _emit_room_expired(expired)
         if ok:
-            emit("transfer_meta", {"meta": clean_meta}, to=room, include_self=False)
+            emit("transfer_meta", {
+                "meta": clean_meta,
+                "server_now": _format_expires_iso(now),
+                "expires_at": expires_iso,
+                "remaining_seconds": remaining_secs,
+            }, to=room, include_self=False)
+
+    @socketio.on("transfer_started")
+    def handle_transfer_started(data):
+        if not isinstance(data, dict):
+            return
+        room = _valid_room(data.get("room"))
+        if not room:
+            return
+        with _rooms_lock:
+            room_data = active_rooms.get(room)
+            if room_data and request.sid in room_data.get("members", []):
+                room_data["in_transfer"] = True
+
+    @socketio.on("transfer_completed")
+    def handle_transfer_completed(data):
+        """Burn-after-read completion: close P2P room and mark as burned without expiry conflict."""
+        if not isinstance(data, dict):
+            return
+        room = _valid_room(data.get("room"))
+        if not room:
+            return
+        now = time.time()
+        with _rooms_lock:
+            room_data = active_rooms.get(room)
+            if not room_data or request.sid not in room_data.get("members", []):
+                return
+            del active_rooms[room]
+            _burned_rooms[room] = now
+        emit("transfer_burned", {"room": room, "reason": "burn_after_read"}, to=room)
+        try:
+            close_room(room)
+        except Exception:
+            pass
+
+    @socketio.on("request_ice_restart")
+    def handle_request_ice_restart(data):
+        if not isinstance(data, dict):
+            return
+        room = _valid_room(data.get("room"))
+        if not room:
+            return
+        ok, expired = _check_member_active(room, request.sid)
+        _emit_room_expired(expired)
+        if ok:
+            emit("request_ice_restart", {"room": room, "sender_sid": request.sid}, to=room, include_self=False)
 
     @socketio.on("request_resume")
     def handle_request_resume(data):

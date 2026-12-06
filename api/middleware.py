@@ -26,6 +26,26 @@ def _build_connect_src() -> str:
     return " ".join(sources)
 
 
+class WerkzeugWebSocketCleanupMiddleware:
+    """Prevent Werkzeug 3.x from writing HTTP 500 down closed SocketIO WebSockets."""
+
+    def __init__(self, wsgi_app):
+        self.wsgi_app = wsgi_app
+
+    def __call__(self, environ, start_response):
+        started = False
+
+        def _tracked_start_response(status, headers, exc_info=None):
+            nonlocal started
+            started = True
+            return start_response(status, headers, exc_info)
+
+        result = self.wsgi_app(environ, _tracked_start_response)
+        if not started and "werkzeug.socket" in environ and environ.get("HTTP_UPGRADE", "").lower() == "websocket":
+            raise ConnectionResetError("WebSocket session ended cleanly")
+        return result
+
+
 class VercelPathMiddleware:
     """WSGI middleware to resolve original request paths rewritten by Vercel."""
 
@@ -53,7 +73,7 @@ def apply_security_headers(response):
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     response.headers["Permissions-Policy"] = (
-        "camera=(), microphone=(), geolocation=(), payment=()"
+        "camera=(self), microphone=(), geolocation=(), payment=()"
     )
     # CSP: allow the SPA to load its own scripts/styles/images, Vercel insights, and connect to the API/WS
     response.headers["Content-Security-Policy"] = (

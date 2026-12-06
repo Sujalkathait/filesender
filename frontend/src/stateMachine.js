@@ -63,6 +63,7 @@ const STATE_TRANSITIONS = {
   [TransferState.PREPARE]: [
     TransferState.PROCESSING,
     TransferState.CREATING_TRANSFER,
+    TransferState.WAITING_FOR_RECEIVER,
     TransferState.FAILED,
     TransferState.CANCELLED
   ],
@@ -85,6 +86,7 @@ const STATE_TRANSITIONS = {
     TransferState.FAILED
   ],
   [TransferState.CONNECT]: [
+    TransferState.DOWNLOAD,
     TransferState.TRANSFER,
     TransferState.INVALID_TOKEN,
     TransferState.DISCONNECTED,
@@ -118,6 +120,7 @@ const STATE_TRANSITIONS = {
     TransferState.FAILED
   ],
   [TransferState.DOWNLOAD]: [
+    TransferState.TRANSFER,
     TransferState.PREVIEW,
     TransferState.COMPLETE,
     TransferState.CLEANUP,

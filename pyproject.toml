@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "filenexa-p2p"
 version = "3.0.0"
-description = "Zero-server-storage, unlimited-size end-to-end encrypted P2P file transfer"
+description = "Zero-server-storage, limited-size end-to-end encrypted P2P file transfer"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [

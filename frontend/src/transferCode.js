@@ -187,10 +187,14 @@ export function createShareMessage({ transferCode, shareUrl, expiryHours, expiry
     parts.push(`Link: ${shareUrl}`);
   }
   const expVal = expirySeconds !== undefined ? expirySeconds : expiryHours;
-  if (expVal) {
+  if (expVal === 0 || expVal === null) {
+    parts.push('Expires: No expiry (active until downloaded)');
+  } else if (expVal) {
     const num = Number(expVal);
     const secs = Math.round(num >= 15 ? num : (num <= 1 && num > 0 ? num * 60 : num));
-    if (secs <= 60) {
+    if (secs <= 0) {
+      parts.push('Expires: No expiry (active until downloaded)');
+    } else if (secs <= 60) {
       parts.push(`Expires: ${secs} seconds`);
     } else {
       const mins = Math.floor(secs / 60);

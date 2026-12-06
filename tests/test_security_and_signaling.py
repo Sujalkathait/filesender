@@ -145,6 +145,44 @@ def test_signaling_membership_ttl_and_rate_limit():
     _clear_signaling_state()
 
 
+def test_expired_room_closes_socketio_membership_before_recreation():
+    _clear_signaling_state()
+    app, socketio = create_app()
+    assert socketio is not None
+
+    room = "1122334455667788"
+    old_sender = socketio.test_client(app)
+    new_sender = socketio.test_client(app)
+    new_receiver = socketio.test_client(app)
+
+    old_sender.emit("join_room", {"room": room, "role": "sender", "ttl_seconds": 30})
+    old_sender.get_received()
+
+    with signaling._rooms_lock:
+        signaling.active_rooms[room]["expires_at"] = time.time() - 5
+
+    # Rejected receiver join must notify existing participants and close old Socket.IO room
+    new_receiver.emit("join_room", {"room": room, "role": "receiver"})
+    assert any(m["name"] == "room_expired" for m in new_receiver.get_received())
+    assert any(m["name"] == "room_expired" for m in old_sender.get_received())
+
+    # Recreating the room must not leak broadcasts to old_sender
+    new_sender.emit("join_room", {"room": room, "role": "sender", "ttl_seconds": 60})
+    new_receiver.emit("join_room", {"room": room, "role": "receiver"})
+    new_sender.get_received()
+    new_receiver.get_received()
+    old_sender.get_received()
+
+    new_sender.emit("transfer_meta", {"room": room, "meta": {"fileName": "fresh.bin", "iv": "aa" * 12, "salt": "bb" * 16}})
+    assert any(m["name"] == "transfer_meta" for m in new_receiver.get_received())
+    assert old_sender.get_received() == []
+
+    old_sender.disconnect()
+    new_sender.disconnect()
+    new_receiver.disconnect()
+    _clear_signaling_state()
+
+
 def test_network_info_omits_hardcoded_turn_credentials_by_default():
     app, _ = create_app()
     client = app.test_client()
@@ -155,3 +193,69 @@ def test_network_info_omits_hardcoded_turn_credentials_by_default():
     assert "turn_servers" not in data or all(
         "openrelayproject" not in str(t) for t in data["turn_servers"]
     )
+
+
+def test_signaling_mandatory_ttl_and_burn_sync():
+    _clear_signaling_state()
+    app, socketio = create_app()
+    assert socketio is not None
+    http_client = app.test_client()
+
+    room = "ffeeddccbbaa9988"
+    sender = socketio.test_client(app)
+    receiver = socketio.test_client(app)
+
+    # Missing, zero, and unsupported TTL values must be rejected with room_error
+    for bad_payload in (
+        {"room": room, "role": "sender"},
+        {"room": room, "role": "sender", "ttl_seconds": 0},
+        {"room": room, "role": "sender", "ttl_seconds": 90},
+    ):
+        sender.emit("join_room", bad_payload)
+        msgs = sender.get_received()
+        assert any(m["name"] == "room_error" for m in msgs)
+        assert room not in signaling.active_rooms
+
+    # Valid preset TTL succeeds and returns synchronized timestamps
+    sender.emit("join_room", {"room": room, "role": "sender", "ttl_seconds": 45})
+    joined = [m for m in sender.get_received() if m["name"] == "room_joined"][-1]["args"][0]
+    assert joined["ttl_seconds"] == 45
+    assert isinstance(joined["server_now"], str)
+    assert isinstance(joined["expires_at"], str)
+    assert 0 < joined["remaining_seconds"] <= 45
+
+    status_res = http_client.get(f"/api/v1/p2p/rooms/{room}")
+    assert status_res.status_code == 200
+    status_json = status_res.get_json()
+    assert status_json["active"] is True
+    assert status_json["ttl_seconds"] == 45
+    assert isinstance(status_json["server_now"], str)
+
+    receiver.emit("join_room", {"room": room, "role": "receiver"})
+    sender.get_received()
+    receiver.get_received()
+
+    # Active transfer protects against mid-stream expiry, then transfer_completed burns cleanly
+    sender.emit("transfer_started", {"room": room})
+    assert signaling.active_rooms[room]["in_transfer"] is True
+
+    receiver.emit("transfer_completed", {"room": room, "burned": True})
+    s_done = sender.get_received()
+    r_done = receiver.get_received()
+    assert any(m["name"] == "transfer_burned" for m in s_done)
+    assert any(m["name"] == "transfer_burned" for m in r_done)
+    assert room not in signaling.active_rooms
+
+    burned_status = http_client.get(f"/api/v1/p2p/rooms/{room}").get_json()
+    assert burned_status["burned"] is True
+    assert burned_status["active"] is False
+
+    # Joining a burned room reports transfer_burned rather than room_expired
+    late = socketio.test_client(app)
+    late.emit("join_room", {"room": room, "role": "receiver"})
+    assert any(m["name"] == "transfer_burned" for m in late.get_received())
+
+    sender.disconnect()
+    receiver.disconnect()
+    late.disconnect()
+    _clear_signaling_state()

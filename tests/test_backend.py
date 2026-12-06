@@ -105,7 +105,7 @@ def run_all_tests():
         "compressed": "1",
         "max_downloads": "10",
         "burn_on_read": "0",
-        "expiry_hours": "1",
+        "expiry_seconds": "60",
     }, content_type="multipart/form-data")
     check("Scenario 1: Upload single file", r1.status_code == 200)
     data1 = r1.get_json()
@@ -131,7 +131,7 @@ def run_all_tests():
         "compressed": "1",
         "max_downloads": "10",
         "burn_on_read": "0",
-        "expiry_hours": "1",
+        "expiry_seconds": "60",
     }, content_type="multipart/form-data")
     check("Scenario 3: Upload multi-file bundle", r3.status_code == 200)
     data3 = r3.get_json()
@@ -153,7 +153,7 @@ def run_all_tests():
         "original_size": "21",
         "max_downloads": "10",
         "burn_on_read": "0",
-        "expiry_hours": "1",
+        "expiry_seconds": "60",
     }, content_type="multipart/form-data")
     fid5 = r5.get_json()["file_id"]
 
@@ -180,7 +180,7 @@ def run_all_tests():
         "original_size": "15",
         "max_downloads": "5",
         "burn_on_read": "0",
-        "expiry_hours": "1",
+        "expiry_seconds": "60",
     }, content_type="multipart/form-data")
     fid7 = r7.get_json()["file_id"]
 
@@ -205,7 +205,7 @@ def run_all_tests():
         "original_size": "18",
         "max_downloads": "100",
         "burn_on_read": "0",
-        "expiry_hours": "1",
+        "expiry_seconds": "60",
     }, content_type="multipart/form-data")
     check("Scenario 8: Upload with max_downloads=100", r8.status_code == 200)
     fid8 = r8.get_json()["file_id"]
@@ -222,7 +222,7 @@ def run_all_tests():
         "original_size": "27",
         "max_downloads": "0",
         "burn_on_read": "0",
-        "expiry_hours": "1",
+        "expiry_seconds": "60",
     }, content_type="multipart/form-data")
     check("Scenario 9: Upload with unlimited downloads (max_downloads=0)", r9.status_code == 200)
     fid9 = r9.get_json()["file_id"]
@@ -269,7 +269,7 @@ def run_all_tests():
         "original_name": "confidential.pdf",
         "original_size": "21",
         "burn_on_read": "1",
-        "expiry_hours": "1",
+        "expiry_seconds": "60",
     }, content_type="multipart/form-data")
     fid12 = r12.get_json()["file_id"]
     r12_first = client.get(f"/api/v1/files/{fid12}/content")
@@ -288,7 +288,7 @@ def run_all_tests():
         "original_size": "16",
         "burn_on_read": "0",
         "max_downloads": "10",
-        "expiry_hours": "1",
+        "expiry_seconds": "60",
     }, content_type="multipart/form-data")
     fid13 = r13.get_json()["file_id"]
     dl1 = client.get(f"/api/v1/files/{fid13}/content")
@@ -304,6 +304,7 @@ def run_all_tests():
         "original_name": "photo.png",
         "original_size": "19",
         "burn_on_read": "1",
+        "expiry_seconds": "60",
     }, content_type="multipart/form-data")
     fid14 = r14.get_json()["file_id"]
     r14_prev = client.get(f"/api/v1/files/{fid14}/content?preview=true")
@@ -327,6 +328,7 @@ def run_all_tests():
         "original_name": "report.pdf",
         "original_size": "17",
         "burn_on_read": "1",
+        "expiry_seconds": "60",
     }, content_type="multipart/form-data")
     fid15 = r15.get_json()["file_id"]
     r15_prev = client.get(f"/api/v1/files/{fid15}/content?preview=true")
@@ -342,6 +344,7 @@ def run_all_tests():
         "original_name": "setup.exe",
         "original_size": "25",
         "max_downloads": "5",
+        "expiry_seconds": "60",
     }, content_type="multipart/form-data")
     fid16 = r16.get_json()["file_id"]
     r16_down = client.get(f"/api/v1/files/{fid16}/content")
@@ -358,6 +361,7 @@ def run_all_tests():
         "original_size": str(len(large_payload)),
         "checksum": "chunked:4194304",
         "max_downloads": "5",
+        "expiry_seconds": "60",
     }, content_type="multipart/form-data")
     check("Scenario 17: Large file upload with chunked marker", r17.status_code == 200)
     fid17 = r17.get_json()["file_id"]
@@ -384,6 +388,7 @@ def run_all_tests():
     r_tok = client.post("/api/v1/files", data={
         "file": (io.BytesIO(b"token-test"), "t.encrypted"),
         "iv": "aa" * 12, "salt": "bb" * 16,
+        "expiry_seconds": "60",
     }, content_type="multipart/form-data")
     t_id = r_tok.get_json()["transfer_id"]
     for _ in range(5):
@@ -402,7 +407,7 @@ def run_all_tests():
         "original_name": "secret.txt",
         "original_size": "15",
         "max_downloads": "10",
-        "expiry_hours": "1",
+        "expiry_seconds": "60",
     }, content_type="multipart/form-data")
     fid_ap = r_ap.get_json()["file_id"]
     check("file-info without proof -> 403", client.get(f"/api/v1/files/{fid_ap}/content", no_proof=True).status_code == 404)
@@ -414,15 +419,23 @@ def run_all_tests():
     check("download correct proof -> 200", r_ok_dl.status_code == 200 and r_ok_dl.data == b"proof-protected")
     check("file-info proof query param -> 200", client.get(f"/api/v1/files/{fid_ap}?proof={PROOF}", no_proof=True).status_code == 200)
 
-    print("\n== Expiry limit (24 hours max) enforcement ==")
+    print("\n== Mandatory Expiry Validation Enforcement ==")
+    r_missing_exp = client.post("/api/v1/files", data={
+        "file": (io.BytesIO(b"missing-expiry"), "missing.encrypted"),
+        "iv": "aa" * 12, "salt": "bb" * 16,
+        "original_name": "missing.txt",
+        "original_size": "14",
+    }, content_type="multipart/form-data")
+    check("Missing expiry rejected with 400", r_missing_exp.status_code == 400)
+
     r_bad_exp = client.post("/api/v1/files", data={
         "file": (io.BytesIO(b"too-long-expiry"), "exp.encrypted"),
         "iv": "aa" * 12, "salt": "bb" * 16,
         "original_name": "expired.txt",
         "original_size": "15",
-        "expiry_hours": "25",  # > 24.0 hours (1 day) must be rejected
+        "expiry_hours": "25",  # Unsupported expiry must be rejected
     }, content_type="multipart/form-data")
-    check("Expiry > 24 hours rejected with 400", r_bad_exp.status_code == 400)
+    check("Unsupported expiry rejected with 400", r_bad_exp.status_code == 400)
 
     print("\n== Owner token DELETE, filename sanitization, IV/salt ==")
     r_own = client.post("/api/v1/files", data={
@@ -431,7 +444,7 @@ def run_all_tests():
         "original_name": "../../../etc/passwd.txt",
         "original_size": "20",
         "max_downloads": "5",
-        "expiry_hours": "1",
+        "expiry_seconds": "60",
     }, content_type="multipart/form-data")
     own = r_own.get_json()
     fid_own = own["file_id"]
@@ -450,6 +463,7 @@ def run_all_tests():
     r_iv = client.post("/api/v1/files", data={
         "file": (io.BytesIO(b"bad-iv"), "x.encrypted"),
         "iv": "aa" * 4, "salt": "bb" * 16,
+        "expiry_seconds": "60",
     }, content_type="multipart/form-data")
     check("Short IV rejected with 400", r_iv.status_code == 400)
 

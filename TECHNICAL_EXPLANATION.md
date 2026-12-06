@@ -1,4 +1,4 @@
-# FileShare Project — Complete Technical Explanation & Viva Guide
+# Filenexa Project — Complete Technical Explanation & Viva Guide
 ### Master Reference for Project Presentations, Technical Vivas, and Deep Learning
 ### 🚀 Architected & Built by Sujal Kathait
 
@@ -20,7 +20,7 @@
 9. [Security Defenses & Threat Modeling (STRIDE)](#9-security-defenses--threat-modeling-stride)
 10. [In-Browser File Preview & File System Access API](#10-in-browser-file-preview--file-system-access-api)
 11. [Complete End-to-End Transmission Walkthrough](#11-complete-end-to-end-transmission-walkthrough)
-12. [Top Viva Questions & Answers (Comprehensive Examiner Cheat Sheet)](#12-top-viva-questions--answers-comprehensive-examiner-cheat-sheet)
+12. [Top 75 Viva Questions & Answers (Comprehensive Examiner Cheat Sheet)](#12-top-75-viva-questions--answers-comprehensive-examiner-cheat-sheet)
 
 ---
 
@@ -346,7 +346,7 @@ FileShare is modeled against the industry-standard **STRIDE** security framework
 
 ---
 
-## 13. Top 75 Viva Questions & Answers (Comprehensive Examiner Cheat Sheet)
+## 12. Top 75 Viva Questions & Answers (Comprehensive Examiner Cheat Sheet)
 
 ### 📌 Core Architecture & Concept Questions
 1. **What is FileShare in one sentence?**  

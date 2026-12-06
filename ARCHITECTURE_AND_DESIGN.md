@@ -1,4 +1,4 @@
-# 🔒 FileShare — Complete Architecture, System Design & UML Engineering Blueprint
+# 🔒 Filenexa — Complete Architecture, System Design & UML Engineering Blueprint
 ## Minimalist Modern Design System & Full-Stack Relationship Architecture
 ### 🚀 Architected & Built by Sujal Kathait
 
@@ -176,7 +176,7 @@ Motion in FileShare is purposeful and communicates state transitions without del
 - **FR-5: 6-Digit Numeric OTP & Dynamic QR Codes**: Easy PIN exchange (`839201`) with SHA-256 derived access proofs.
 - **FR-6: Zero-Burn In-Browser Preview**: Safe preview for images, video, audio, PDF, and code without triggering Burn-After-Read self-destruction.
 - **FR-7: Direct-to-Disk Streaming**: Employs the `File System Access API` (`showSaveFilePicker`) to stream decrypted bytes straight to disk, preventing RAM exhaustion.
-- **FR-8: Ephemeral Countdown Auto-Wipe**: Timers (15s, 30s, 45s, 60s, 120s, 180s) trigger automatic deletion upon expiration.
+- **FR-8: Ephemeral Countdown Auto-Wipe**: Mandatory expiry timers (15s, 30s, 45s, 54s, 60s, 120s, 180s) trigger synchronized automatic deletion upon expiration.
 - **FR-9: Atomic Burn-After-Read**: Automatically unlinks disk files and invalidates database rows immediately upon first complete download.
 - **FR-10: Sender Management**: Senders can cancel active transfers anytime using an ephemeral `owner_token`.
 - **FR-11: Quota Protection**: Enforces an active 1 GB storage limit per anonymous client ID.

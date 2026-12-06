@@ -11,6 +11,7 @@ import {
 } from '../frontend/src/webrtc/packetFraming.js';
 import { SenderChannel } from '../frontend/src/webrtc/SenderChannel.js';
 import { ReceiverChannel } from '../frontend/src/webrtc/ReceiverChannel.js';
+import { PeerManager } from '../frontend/src/webrtc/PeerManager.js';
 import { deriveFileId, generateKey } from '../frontend/src/crypto.js';
 import { bytesToHex } from '../frontend/src/hexUtils.js';
 
@@ -33,8 +34,18 @@ async function runTests() {
   for (let i = 0; i < payload.length; i++) payload[i] = i & 0xff;
   const logical = buildLogicalPacket({ type: 'BATCH_DATA', batchIndex: 0 }, payload);
   const frames = Array.from(splitPacketIntoFrames(logical, 42, DEFAULT_MAX_FRAME_PAYLOAD));
-  check('large payload splits into >1 SCTP-safe frames <= 16KB+16B',
-    frames.length > 35 && frames.every((f) => f.byteLength <= DEFAULT_MAX_FRAME_PAYLOAD + 16));
+  check('large payload splits into >1 SCTP-safe frames <= 16KB',
+    frames.length > 35 && frames.every((f) => f.byteLength <= DEFAULT_MAX_FRAME_PAYLOAD));
+
+  const smallFrames = Array.from(splitPacketIntoFrames(logical, 43, 8192));
+  check('custom 8KB frame budget stays <= 8192 bytes including header',
+    smallFrames.length > 75 && smallFrames.every((f) => f.byteLength <= 8192));
+
+  const pmSmall = new PeerManager({});
+  pmSmall.peerConnection = { sctp: { maxMessageSize: 8192 } };
+  const pmLimit = pmSmall.getMaxFrameSize();
+  check('PeerManager respects small negotiated maxMessageSize < 16KB',
+    pmLimit >= 1024 && pmLimit < 8192);
 
   const reassembler = new FrameReassembler();
   let assembled = null;

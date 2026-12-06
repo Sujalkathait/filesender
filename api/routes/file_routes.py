@@ -24,6 +24,7 @@ from api.errors import ApiError, PayloadTooLargeError, ConflictError, ForbiddenE
 from api.validation import validate_upload_form, validate_file_id, validate_access_proof
 from api.rate_limit import RateLimiter
 from api.services.transfer_service import TransferService
+from api.routes.signaling import get_room_status
 
 file_bp = Blueprint("files", __name__)
 _VALID_CLIENT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,128}$")
@@ -255,10 +256,19 @@ def get_file_info(file_id):
     if request.method == "OPTIONS":
         return ("", 204)
 
-    _rate_limiter.check("info", _client_ip())
+    _rate_limiter.check("file_info", _client_ip())
     file_id = validate_file_id(file_id)
     proof = _request_access_proof()
     return jsonify(_transfer_service.get_file_info(file_id, proof))
+
+
+@file_bp.route("/api/v1/p2p/rooms/<room_id>", methods=["GET", "OPTIONS"], strict_slashes=False)
+def get_p2p_room(room_id):
+    """Lightweight P2P signaling room discovery probe (always returns 200 JSON)."""
+    if request.method == "OPTIONS":
+        return ("", 204)
+    _rate_limiter.check("file_info", _client_ip())
+    return jsonify(get_room_status(room_id))
 
 
 @file_bp.route("/api/v1/files/<file_id>/content", methods=["GET", "OPTIONS"], strict_slashes=False)

@@ -205,6 +205,15 @@ async function runTests() {
   const pMsg = parseTransferCode('FileShare Transfer\nCode: FS-839201\nExpires: 60 seconds');
   check('parse code from multi-line pasted message', pMsg.fileId === '839201' && pMsg.key === '839201');
 
+  const noExpMsg = createShareMessage({
+    transferCode: '839201',
+    shareUrl: 'https://fileshare.local/download?code=839201&mode=p2p',
+    expirySeconds: 0,
+    fileCount: 1,
+    totalSize: '5 MB'
+  });
+  check('share message handles no-expiry cleanly', noExpMsg.includes('No expiry'));
+
   console.log(`\n== ${passed} passed, ${failed} failed ==`);
   process.exit(failed ? 1 : 0);
 }
