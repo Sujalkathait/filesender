@@ -49,8 +49,9 @@ We have prepared two in-depth guides for learning, viva questions, and technical
 - **Simple 6-Digit PIN or QR Code:** The receiver downloads the file by typing an easy 6-digit numeric PIN (like `839201`) or by scanning a dynamic QR code.
 - **Large Files up to 1 GB:** You can send large files (videos, archives, high-res photos) without freezing your browser or crashing your phone.
 - **Up to 20 Files at Once:** You can select up to 20 files. They are packed together into one single encrypted bundle and downloaded as a clean `.zip` file.
-- **Self-Destruct (Burn-After-Read):** Once downloaded, the file is automatically wiped from the server. Senders can also set countdown timers from 15 seconds to 3 minutes.
-- **Direct Peer-to-Peer (WebRTC):** If both users are online, files can transfer directly between the two browsers with zero server storage.
+- **Self-Destruct (Burn-After-Read):** Once downloaded, files permanently wipe from the server. Senders must select an expiry timer (**15s, 30s, 45s, 54s, 1 min, 2 min, or 3 min**) before sending.
+- **Unified Send with Direct P2P & Cloud Relay:** Send from a single unified **Send Files** screen using encrypted **WebRTC Direct P2P** (Socket.IO on persistent hosts or stateless HTTP signaling on Vercel serverless), with seamless **Cloud Relay** fallback.
+- **Sent History & Auto-Wipe:** Track every Cloud Relay and P2P transfer in **History** (`/history`) with real-time burn/expiry status, instant deletion, and configurable timed **Auto-Wipe** (`1 min` to `24 hours`).
 
 ---
 
@@ -68,29 +69,29 @@ We have prepared two in-depth guides for learning, viva questions, and technical
 ## 🚀 How It Works (Step-by-Step)
 
 ```mermaid
-graph LR
-    A[1. Select File up to 1 GB] --> B[2. Encrypt in Browser RAM AES-256]
-    B --> C[3. Upload Encrypted Chunks]
-    C --> D[4. Generate 6-Digit PIN / QR]
-    D --> E[5. Receiver Enters PIN]
-    E --> F[6. Decrypt in Receiver Browser]
-    F --> G[7. Auto-Wipe from Server Burn]
+flowchart LR
+    A["1. Select 1-20 Files<br/>(Up to 1 GB)"] --> B["2. Pick Required Expiry<br/>(15s to 3 min)"]
+    B --> C["3. Client-Side Encrypt<br/>(AES-256-GCM)"]
+    C --> D{"4. Unified Send Mode"}
+    D -->|"Direct P2P (Socket.IO / HTTP)"| E["5a. WebRTC Stream"]
+    D -->|"Cloud Relay / Fallback"| F["5b. Encrypted Relay Upload"]
+    E --> G["6. Share 6-Digit PIN or QR<br/>(Synced Countdown + History)"]
+    F --> G
+    G --> H["7. Receiver Previews or Saves<br/>(Atomic Burn & Auto-Wipe)"]
 ```
 
-1. **Step 1 — Sender Selects Files**: The user picks 1 to 20 files (up to 1 GB total size).
+1. **Step 1 — Select Files & Mandatory Expiry**: Pick 1 to 20 files (up to 1 GB total) in the unified **Send Files** flow and choose a required countdown duration (**15s, 30s, 45s, 54s, 1 min, 2 min, or 3 min**).
 2. **Step 2 — Client-Side Encryption**:
-   - The browser generates a random 256-bit AES encryption key.
-   - The browser generates a 6-digit PIN (e.g. `839201`).
-   - The PIN is converted into a Wrapping Key using PBKDF2 (600,000 rounds of hashing).
-   - The file is encrypted piece-by-piece using **AES-256-GCM**.
-3. **Step 3 — Transmission**:
-   - The encrypted chunks are sent to the server (or streamed directly via WebRTC DataChannels).
-   - The server only stores the scrambled bytes and the wrapped key.
-4. **Step 4 — Sharing**: The sender shares the 6-digit PIN or shows the dynamic QR code to the receiver.
-5. **Step 5 — Receiver Download & Decryption**:
-   - The receiver enters the 6-digit PIN.
-   - The receiver's browser fetches the encrypted data, unlocks the AES key using the PIN, and decrypts the file.
-6. **Step 6 — Self-Destruction**: The server immediately deletes the file from disk and database so it cannot be downloaded again.
+   - The browser generates a random 256-bit AES encryption key and a 6-digit numeric PIN (e.g. `839201`).
+   - The PIN is converted into a Wrapping Key using PBKDF2-SHA-256 (600,000 iterations).
+   - Data is compressed and encrypted piece-by-piece using **AES-256-GCM**.
+3. **Step 3 — Hybrid Transmission**:
+   - **Direct P2P (WebRTC)**: Negotiates peers via Socket.IO WebSockets or serverless HTTP polling signaling, with seamless **Cloud Relay** fallback if signaling fails.
+   - **Cloud Relay**: Uploads encrypted chunks to `/api/v1/transfers` or `/api/v1/files` alongside wrapped key metadata.
+4. **Step 4 — Sharing & History Tracking**: Share the 6-digit PIN or QR code with a server-synchronized countdown. Senders can monitor, cancel, or auto-wipe transfers on `/history`.
+5. **Step 5 — Receiver Preview, Save & Self-Destruct**:
+   - The recipient previews safely in memory (up to 2 non-destructive previews) or saves directly to disk.
+   - Saving immediately triggers **Burn-After-Read**, permanently wiping encrypted payloads and closing P2P rooms.
 
 ---
 
@@ -112,12 +113,13 @@ graph LR
   - It compresses with gzip, encrypts with AES, uploads, and immediately frees the memory.
   - Browser memory usage stays locked at **~4 MB** regardless of file size.
 - **Batch Processing (Multiple Files up to 20)**:
-  - When sending multiple photos or documents, FileShare packs them into an internal binary bundle (`FSBUNDLE1`).
-  - The entire batch is encrypted with one key, transferred in one request, and unpacked on the receiver's device into a standard `.zip` file using `fflate`.
+  - When sending multiple photos or documents, Filenexa packs them into an internal binary bundle (`FSBUNDLE1`).
+  - The entire batch is encrypted with one key, transferred in one session, and unpacked on the receiver's device into a standard `.zip` file using `fflate`.
 
-### 4. 🌐 Dual Transfer Modes (Hybrid Architecture)
-- **Direct WebRTC Peer-to-Peer**: When both users are on the page, files stream directly between browser tabs through an encrypted WebRTC DataChannel. The file never touches any server disk.
-- **Cloud Encrypted Relay Fallback**: If firewalls or network restrictions block P2P, the file seamlessly uses our fast Flask REST API relay.
+### 4. 🌐 Unified Send & Hybrid Transfer Modes
+- **Single Send Screen (`/upload`)**: Manage file selection, mandatory expiry, optimization, and delivery mode from one unified flow.
+- **Direct WebRTC Peer-to-Peer**: Uses Socket.IO WebSockets on persistent servers and stateless **HTTP Polling Signaling** (`/api/v1/p2p/rooms/*`) on Vercel serverless, with automatic ICE restart and batch resume on network drops.
+- **Automatic Cloud Relay Fallback**: If peer signaling is unavailable before transfer starts, uploads automatically switch to the encrypted Flask REST relay using the same selected expiry.
 
 ### 5. 👁️ In-Browser Preview (Safe Inspection)
 - Receivers can preview images, videos, audio, PDF documents, text, and source code directly in the browser modal before saving to disk.
@@ -131,39 +133,43 @@ graph LR
 - Once the receiver finishes downloading the file, the server executes an atomic lock, physically deletes the file from `/tmp/uploads`, and marks the record as burned.
 - If someone tries to download it a second time, they receive an `HTTP 410 Gone` error.
 
-### 8. 🛡️ Sender Management & Instant Revocation
-- Senders receive an invisible, cryptographically random `owner_token`.
-- Senders can monitor active shares and click **"Cancel Transfer"** at any time to instantly delete the file from the server.
+### 8. 📜 Sent History, Timed Auto-Wipe & Instant Revocation
+- **Dedicated History Page (`/history`) & Upload Dashboard**: View every Cloud Relay and Direct P2P transfer sent from your browser along with its live expiry timer and real-time `Burned` / `Expired` / `Cancelled` status.
+- **Timed Auto-Wipe Policy**: Choose automatic cleanup retention (`1 min`, `5 min`, `15 min`, `1 hour`, or `24 hours`) to automatically purge un-deleted records and server uploads.
+- **Instant Revocation & Storage Wipe**: Senders receive a cryptographically random `owner_token` to run **"Cancel & Purge"** on individual uploads or **"Wipe Storage"** across their 1024 MB personal quota.
 
 ---
 
 ## 🏛️ System Architecture
 
 ```mermaid
-graph TD
-    subgraph SENDER ["1. Sender Client (Browser)"]
-        S1[Select 1 to 20 Files] --> S2[13-Tier Smart Optimizer]
-        S2 --> S3[Stream Slicer 4MB Buffer]
-        S3 --> S4[Web Crypto AES-256-GCM Engine]
-        S4 --> S5{Choose Transfer Mode}
-        S5 -->|Both Peers Online| W1[WebRTC DataChannel Direct P2P]
-        S5 -->|Standard / Fallback| B1[Flask REST API Upload]
+flowchart TD
+    subgraph SENDER["1. Sender Client (React + Vite)"]
+        S1["Unified Send UI (/upload)"] --> S2["13-Tier Optimizer + 4 MB Slicer"]
+        S2 --> S3["Web Crypto (AES-256-GCM + PBKDF2)"]
+        S3 --> S4{"Delivery Mode"}
+        S4 -->|"Direct P2P"| W1["WebRTC DataChannel (ICE Restart + Resume)"]
+        S4 -->|"Cloud Relay / Auto-Fallback"| B1["Flask Chunked REST Upload"]
+        S1 --> H1["Sent History & Auto-Wipe (/history)"]
     end
 
-    subgraph SERVER ["2. Ephemeral Backend (Flask + SQLite WAL)"]
-        B1 --> B2[SQLite Database app.db WAL Mode]
-        B1 --> B3[Ephemeral Storage /tmp/uploads]
-        B4[Background Cleanup Worker] -->|Sweeps Expiries <= 180s| B2
-        B4 -->|Unlinks Expired Files| B3
+    subgraph SERVER["2. Ephemeral Backend (Flask + SQLite WAL)"]
+        B1 --> DB[("SQLite WAL Database<br/>files, transfers, chunks, p2p_rooms")]
+        B1 --> DISK[("Ephemeral Ciphertext Storage<br/>/tmp/uploads")]
+        SIG["Hybrid Signaling<br/>(Socket.IO WebSocket + HTTP Polling)"] <-->|"Synced Clocks & SDP/ICE"| W1
+        SIG <--> DB
+        CS["CleanupService<br/>(Background Daemon / Serverless Sweep)"] -->|"Purges Expired <= 180s"| DB
+        CS -->|"Unlinks Expired Blobs"| DISK
     end
 
-    subgraph RECEIVER ["3. Receiver Client (Browser)"]
-        W1 --> R1[Decryption Engine]
-        B1 -->|Stream Download| R1
-        R1 --> R2{Choose Action}
-        R2 -->|Preview Mode| R3[In-Browser File Preview Modal]
-        R2 -->|Save Mode| R4[File System Access API Direct-to-Disk]
-        R4 -->|Download Completed| B5[Server Executes Burn-on-Read]
+    subgraph RECEIVER["3. Receiver Client (React + Vite)"]
+        W1 --> R1["Decryption & Verification"]
+        B1 -->|"Stream Decrypt"| R1
+        SIG -->|"server_now Countdown Sync"| R1
+        R1 --> R2{"Receiver Action"}
+        R2 -->|"Step 1: Up to 2 Views"| R3["In-Browser Memory Preview"]
+        R2 -->|"Step 2: Save to Disk"| R4["File System Access API / Blob"]
+        R4 -->|"Completed"| R5["Atomic Burn-After-Read"]
     end
 ```
 
@@ -177,7 +183,7 @@ graph TD
 | **React** | `v18.2.0` | Modular UI components, reactive telemetry cards, and transfer state machines. |
 | **Vite** | `v5.x` | High-speed frontend development server and optimized production bundler. |
 | **Web Crypto API** | Native | Hardware-accelerated client-side **AES-256-GCM** encryption and **PBKDF2** key wrapping. |
-| **WebRTC & Socket.IO** | `v4.x` | Direct browser-to-browser peer data channels and real-time signaling. |
+| **WebRTC + Hybrid Signaling** | `v4.x` | Direct peer data channels over Socket.IO WebSockets and HTTP polling signaling. |
 | **fflate** | `v0.8.2` | High-speed, client-side ZIP generator for multi-file bundle downloads. |
 | **QRCode.react** | `v3.1.0` | Dynamic SVG QR code generator for easy mobile phone scanning. |
 
@@ -198,8 +204,11 @@ graph TD
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/v1/system/health` | None | Reports server health, operational status, and storage type. |
 | `GET` | `/api/v1/system/db-metrics` | None | Reports live SQLite database metrics (WAL mode, page counts, cache size, table counts). |
-| `GET` | `/api/v1/system/network-info`| None | Returns STUN and TURN server configurations for WebRTC NAT traversal. |
+| `GET` | `/api/v1/system/network-info`| None | Returns STUN/TURN config and `signaling_transport` (`socketio` or `http`). |
 | `GET` | `/api/v1/p2p/rooms/<id>` | None | Returns synchronized status, TTL, and remaining countdown for a WebRTC room. |
+| `POST` | `/api/v1/p2p/rooms/<id>/join` | JSON: `role`, `ttl_seconds` | Joins or creates an HTTP-backed P2P signaling room (serverless support). |
+| `POST` | `/api/v1/p2p/rooms/<id>/signal` | JSON: `peer_id`, `event`, `data` | Publishes SDP offer/answer, ICE candidate, meta, or burn signal via HTTP. |
+| `GET` | `/api/v1/p2p/rooms/<id>/poll` | Query: `peer_id`, `after` | Polls peer WebRTC signaling events cleanly over HTTP. |
 | `POST` | `/api/v1/files` | Form: `file`, `expiry_seconds`, `file_count` | Single-shot upload for smaller encrypted payloads. |
 | `POST` | `/api/v1/transfers` | JSON: `file_count`, `expiry_seconds`, `total_chunks` | Initializes a multi-chunk large file upload session. |
 | `PUT` | `/api/v1/transfers/<id>/chunks/<idx>` | Multipart Form: `chunk`, `checksum` | Uploads an individual file slice (< 4 MB). |
@@ -207,9 +216,9 @@ graph TD
 | `GET` | `/api/v1/files/<id>` | Header: `X-Access-Proof` | Retrieves file metadata, expiry timer, and mime type without downloading payload. |
 | `GET` | `/api/v1/files/<id>/content` | Header: `X-Access-Proof`, Optional `?preview=1` | Streams encrypted binary ciphertext to receiver. |
 | `DELETE`| `/api/v1/files/<id>` | Header: `X-Owner-Token` | Sender cancels transfer and permanently deletes file from server. |
-| `GET` | `/api/v1/user/storage` | Header: `X-Client-ID` | Checks personal 1 GB quota usage for current anonymous user. |
-| `DELETE`| `/api/v1/user/storage` | Header: `X-Client-ID` | Wipes all active files uploaded by this user and resets quota to 0 MB. |
-| `POST` | `/api/v1/system/cleanup` | Header: `Authorization: Bearer <SECRET_KEY>` | Manually triggers background cleanup pass. |
+| `GET` | `/api/v1/user/storage` | Header: `X-Client-ID` | Returns active 1 GB quota usage and live `active_file_ids`. |
+| `DELETE` | `/api/v1/user/storage` | Header: `X-Client-ID` | Wipes all active files uploaded by this user and resets quota to 0 MB (`POST /api/v1/user/clear-storage` alias supported). |
+| `POST` | `/api/v1/system/cleanup` | Header: `Authorization: Bearer <SECRET_KEY>` | Manually triggers background cleanup pass (`/api/cleanup` cron alias). |
 
 ---
 

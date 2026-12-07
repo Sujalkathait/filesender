@@ -70,31 +70,31 @@ Why not encrypt the file directly with the user's 6-digit PIN?
 - Therefore, FileShare uses a brilliant **Two-Layer Vault Architecture**:
 
 ```mermaid
-graph TD
-    subgraph SENDER_BROWSER ["1. Sender Browser (Client)"]
-        F[Your File] -->|Encrypted with| K1[Random 256-bit AES File Key]
-        K1 -->|Produces| C[Encrypted File Chunks]
+flowchart TD
+    subgraph SENDER_BROWSER["1. Sender Browser (Client)"]
+        F["Your File"] -->|"Encrypted with"| K1["Random 256-bit AES File Key"]
+        K1 -->|"Produces"| C["Encrypted File Chunks"]
         
-        PIN[6-Digit PIN: '839201'] -->|600,000 Rounds of Hashing| PBKDF2[PBKDF2-SHA-256]
-        SALT[16-byte Random Salt] --> PBKDF2
-        PBKDF2 -->|Produces| WK[Wrapping Key]
+        PIN["6-Digit PIN (839201)"] -->|"600,000 Rounds of Hashing"| PBKDF2["PBKDF2-SHA-256"]
+        SALT["16-byte Random Salt"] --> PBKDF2
+        PBKDF2 -->|"Produces"| WK["Wrapping Key"]
         
-        K1 & WK -->|Key Wrap Operation| WRAPPED_KEY[Wrapped Key Blob]
+        K1 & WK -->|"Key Wrap Operation"| WRAPPED_KEY["Wrapped Key Blob"]
     end
 
-    subgraph SERVER ["2. Untrusted Server Relay"]
-        C --> S_BLOB[Ciphertext on Disk]
-        WRAPPED_KEY --> S_KEY[Wrapped Key in Database]
-        SALT --> S_SALT[Salt in Database]
-        PIN -.->|NEVER SENT| SERVER
-        K1 -.->|NEVER SENT| SERVER
+    subgraph SERVER["2. Untrusted Server Relay"]
+        C --> S_BLOB[("Ciphertext on Disk")]
+        WRAPPED_KEY --> S_KEY[("Wrapped Key in Database")]
+        SALT --> S_SALT[("Salt in Database")]
+        PIN -.->|"NEVER SENT"| SERVER
+        K1 -.->|"NEVER SENT"| SERVER
     end
 
-    subgraph RECEIVER_BROWSER ["3. Receiver Browser (Client)"]
-        R_PIN[Receiver Enters '839201'] & S_SALT --> R_PBKDF2[PBKDF2-SHA-256 600k]
-        R_PBKDF2 --> R_WK[Recreated Wrapping Key]
-        R_WK & S_KEY -->|Unwrap Key| R_K1[Original 256-bit AES Key Recovered!]
-        R_K1 & S_BLOB -->|Decrypt Chunks| DEC[Original Plaintext File Restored!]
+    subgraph RECEIVER_BROWSER["3. Receiver Browser (Client)"]
+        R_PIN["Receiver Enters 839201"] & S_SALT --> R_PBKDF2["PBKDF2-SHA-256 600k"]
+        R_PBKDF2 --> R_WK["Recreated Wrapping Key"]
+        R_WK & S_KEY -->|"Unwrap Key"| R_K1["Original 256-bit AES Key Recovered"]
+        R_K1 & S_BLOB -->|"Decrypt Chunks"| DEC["Original Plaintext File Restored"]
     end
 ```
 
@@ -126,13 +126,13 @@ FileShare uses **Zero-Copy Stream Processing**:
 6. Only then does it read Chunk 1 from the disk.
 
 ```mermaid
-graph TD
-    A[Hard Disk: 1 GB File] -->|File.slice 4MB| B(Read Chunk into RAM)
-    B --> C[Gzip Compression]
-    C --> D[AES-256-GCM Encryption]
-    D --> E[Upload Chunk to Server]
-    E --> F((Garbage Collector Frees RAM))
-    F -->|Repeat until End of File| B
+flowchart TD
+    A["Hard Disk (1 GB File)"] -->|"File.slice 4MB"| B("Read Chunk into RAM")
+    B --> C["Gzip Compression"]
+    C --> D["AES-256-GCM Encryption"]
+    D --> E["Upload Chunk to Server"]
+    E --> F(("Garbage Collector Frees RAM"))
+    F -->|"Repeat until End of File"| B
 ```
 
 - **Result**: Peak RAM consumption remains flat at **~4 MB** whether transferring a 5 MB photo or a 1,000 MB (1 GB) video!
@@ -175,20 +175,20 @@ Before encryption, FileShare bundles the 15 files into one unified binary stream
 FileShare is a **Hybrid Architecture** combining the best of Peer-to-Peer and Cloud Relay:
 
 ```mermaid
-graph TD
-    A[Sender Client] --> B{Are both Sender and Receiver online?}
-    B -->|Yes| C[WebRTC Peer-to-Peer DataChannel]
-    C -->|Direct Device-to-Device Stream| D[Receiver Client]
-    C -.->|No Server Storage Used!| E[(Server Disk Wiped)]
+flowchart TD
+    A["Sender Client (Unified Send)"] --> B{"Peer Signaling Ready?"}
+    B -->|"Socket.IO / HTTP Polling"| C["WebRTC Peer-to-Peer DataChannel"]
+    C -->|"Direct Device-to-Device Stream"| D["Receiver Client"]
+    C -.->|"Zero Server File Storage"| E[("No File Stored on Server")]
     
-    B -->|No / Asymmetric NAT / Firewall| F[Encrypted Cloud Relay Flask API]
-    F -->|Store Temporarily in /tmp| G[(SQLite + Ephemeral Storage)]
-    G -->|Stream on Demand| D
-    D -->|Burn-on-Read Triggered| H[(Storage Auto-Deleted)]
+    B -->|"Fallback / Standard Cloud Relay"| F["Encrypted Cloud Relay Flask API"]
+    F -->|"Store Temporarily in /tmp"| G[("SQLite WAL + Ephemeral Storage")]
+    G -->|"Stream on Demand"| D
+    D -->|"Burn-on-Read Triggered"| H[("Storage Auto-Deleted")]
 ```
 
 ### 5.1 WebRTC Direct P2P Protocol Details
-- **Signaling Server**: Our Flask Socket.IO server acts as the initial matchmaker. It relays the **SDP Offer**, **SDP Answer**, and **ICE Candidates** between the two browsers.
+- **Hybrid Signaling Server**: Persistent hosts use Flask-SocketIO WebSockets while serverless hosts (such as Vercel) seamlessly use **HTTP Polling Signaling** (`/api/v1/p2p/rooms/*` backed by SQLite) to exchange the **SDP Offer**, **SDP Answer**, **ICE Candidates**, and synchronized countdown clocks (`server_now` / `expires_at`). If signaling fails before session start, uploads automatically fall back to **Encrypted Cloud Relay**.
 - **NAT Traversal (STUN)**: Google STUN servers resolve the public IP and port numbers of both devices through routers and firewalls.
 - **DataChannel**: Once negotiated, data streams directly over an encrypted SCTP/UDP DataChannel between browsers. The server never stores a single byte.
 - **Backpressure Handling**: If the sender's network is faster than the receiver's download speed, FileShare monitors `dataChannel.bufferedAmount`. If the buffer exceeds 1 MB, sending pauses until the buffer drops below 256 KB, preventing browser memory exhaustion.

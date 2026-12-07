@@ -304,15 +304,16 @@ graph TB
     end
 
     subgraph BACKEND_LAYER ["Backend Server & Routing Layer (Flask 3.0 API)"]
-        API["Flask REST API Engine<br/>(/api/v1/transfers, /api/v1/files)"]:::backend
-        SIG["Signaling Engine<br/>(WebRTC SDP / ICE Exchange)"]:::backend
+        API["Flask REST API Engine<br/>(/api/v1/transfers, /api/v1/files, /api/v1/p2p)"]:::backend
+        SIG["Hybrid Signaling Engine<br/>(Socket.IO WebSocket + HTTP Polling)"]:::backend
         RL["RateLimiter<br/>(Sliding Window Token Bucket)"]:::backend
         TS["TransferService<br/>(Core Business Logic & Orchestration)"]:::backend
-        CS["CleanupService<br/>(Sub-Second Ephemeral Expiry Daemon)"]:::backend
+        HS["HttpSignalingService<br/>(Serverless SDP / ICE Persistence)"]:::backend
+        CS["CleanupService<br/>(Ephemeral Expiry & P2P Room Sweep)"]:::backend
     end
 
     subgraph STORAGE_LAYER ["Persistence & Storage Layer"]
-        DB[(SQLite WAL Database<br/>app.db • 64MB Cache)]:::storage
+        DB[("SQLite WAL Database<br/>app.db • 64MB Cache")]:::storage
         DISK[("Ephemeral File Storage<br/>/tmp/uploads/ Directory")]:::storage
     end
 
@@ -328,12 +329,14 @@ graph TB
     %% Client to Backend Flow
     API -->|"Enforces IP Limits"| RL
     API -->|"Dispatches Business Calls"| TS
+    API -->|"Routes Stateless Signals"| HS
     SIG <-->|"SDP Offer / Answer & ICE Candidates"| WPC
     
     %% Backend to Persistence Flow
     TS -->|"Executes Atomic Transactions"| DB
+    HS -->|"Persists P2P Rooms & Signals"| DB
     TS -->|"Writes / Unlinks Ciphertext"| DISK
-    CS -->|"Scans Expired TTL Rows"| DB
+    CS -->|"Scans Expired Files & Rooms"| DB
     CS -->|"Unlinks Ephemeral Files"| DISK
 ```
 
@@ -351,7 +354,7 @@ This diagram details the object model, class attributes, methods, and explicit s
 ```mermaid
 classDiagram
     direction TB
-    note "FileShare Core Architecture — Built by Sujal Kathait"
+    note for BaseTransferPipeline "Filenexa Core Architecture — Built by Sujal Kathait"
 
     class BaseTransferPipeline {
         <<abstract>>
@@ -474,29 +477,29 @@ This component map outlines the UI architecture and data flow across pages and a
 graph TD
     App["App Root (Routing, Theme & Global Context)"]
     Nav["Navbar (Brand, Status Indicator, Links)"]
-    MobNav["MobileNav (Compact Responsive Navigation)"]
+    MobNav["MobileNav (Bottom Bar: Home, Send, Receive, History)"]
     Foot["Footer ('Built by Sujal Kathait')"]
-    Home["HomePage (Landing & Quick Actions)"]
-    Up["UploadPage (Sender Wizard & Progress)"]
+    Home["HomePage (Landing & Unified Send/Receive)"]
+    Up["UploadPage (Unified Send Flow & Progress)"]
     Down["DownloadPage (Receiver & Decryption Hub)"]
+    Hist["HistoryPage (/history Sent Transfers & Auto-Wipe)"]
 
-    Hero["HeroSection ('Send Files Safely.')"]
-    How["HowToUseSection (Streamlined Guide)"]
-    Feat["FeaturesSection (4 Core Security Highlights)"]
-    Steps["HowItWorksSection (3 Simple Steps)"]
-    Faq["FaqSection (4 Minimal FAQs)"]
+    Hero["HeroSection ('Send Files Safely with Filenexa.')"]
+    How["HowToUseSection (Features, Steps & FAQ)"]
 
     DZ["DropZone ('Upload your files' • 1 GB Cap)"]
-    Trust["UploadTrustStrip (Cybersecurity Trust Badges)"]
     SingleCard["SingleFileCard (File Preview, Size, Delete)"]
     QueueList["TransferQueueList (Multi-File Slices)"]
-    Vault["VaultSettings (Expiry Presets & P2P Toggles)"]
-    Result["ShareResultCard (6-Digit OTP & Dynamic QR)"]
+    Vault["VaultSettings (Mandatory Expiry & Direct P2P Toggle)"]
+    Confirm["TransferConfirmModal (Pre-Send Summary)"]
+    Result["ShareResultCard (6-Digit OTP, QR & Synced Timer)"]
+    HistDash["SenderHistoryDashboard (Timed Auto-Wipe & Storage Wipe)"]
 
-    CodeIn["CodeSearchInput (6-Digit OTP Input & Paste)"]
-    FileCard["DownloadFileCard (File Info & Decrypt Action)"]
-    DecList["DecryptedFilesList (Stream Direct-to-Disk)"]
+    CodeIn["CodeSearchInput (6-Digit OTP, Paste & QR Scan)"]
+    FileCard["DownloadFileCard (Synced Countdown & Decrypt Actions)"]
+    DecList["DecryptedFilesList (Save Single File / ZIP)"]
     PrevModal["FilePreviewModal (Zero-Burn Browser Preview)"]
+    ExpCard["ExpiredFileCard (Expired / Burned / Limit State)"]
 
     App --> Nav
     App --> MobNav
@@ -504,24 +507,25 @@ graph TD
     App --> Home
     App --> Up
     App --> Down
+    App --> Hist
 
     Home --> Hero
     Home --> How
-    How --> Feat
-    How --> Steps
-    How --> Faq
 
     Up --> DZ
-    Up --> Trust
     Up --> SingleCard
     Up --> QueueList
     Up --> Vault
+    Up --> Confirm
     Up --> Result
+    Up --> HistDash
+    Hist --> HistDash
 
     Down --> CodeIn
     Down --> FileCard
     Down --> DecList
     Down --> PrevModal
+    Down --> ExpCard
 ```
 
 ---
@@ -649,6 +653,27 @@ erDiagram
     TRANSFERS ||--o{ CHUNKS : "contains"
     TRANSFERS ||--o{ FILES : "produces"
     USER_STORAGE ||--o{ TRANSFERS : "monitors"
+    P2P_ROOMS ||--o{ P2P_SIGNALS : "relays"
+
+    P2P_ROOMS {
+        string room PK "SHA-256 room token"
+        string sender_peer_id "Active sender HTTP peer ID"
+        string receiver_peer_id "Active receiver HTTP peer ID"
+        integer ttl_seconds "Mandatory preset TTL (15..180)"
+        real expires_at "Epoch expiration time"
+        integer in_transfer "Active transfer protection flag"
+        integer burned "1 = Burn After Read finalized"
+        integer expired "1 = Room TTL expired"
+    }
+
+    P2P_SIGNALS {
+        integer seq PK "Monotonic signal sequence"
+        string room FK "References p2p_rooms.room"
+        string sender_peer "Sender or server event origin"
+        string event_name "offer | answer | ice | meta | burn"
+        string payload_json "Validated signaling payload"
+        real created_at "Unix timestamp"
+    }
 
     TRANSFERS {
         string id PK "UUID / 6-digit PIN primary key"
@@ -708,23 +733,23 @@ This flowchart outlines the micro-interactions, continuous animation loops, and 
 flowchart TD
     subgraph CONTINUOUS_PHYSICS ["Continuous Ambient Dynamics"]
         R1["Glacial Outer Ring<br/>(60s linear infinite rotation)"]
-        R2["Floating Hero Graphic<br/>(4.5s ease-in-out sine wave, ±8px)"]
-        R3["Living Status Dot<br/>(2s ease-in-out pulse, scale 1.0 ➔ 1.35)"]
+        R2["Floating Hero Graphic<br/>(4.5s ease-in-out sine wave)"]
+        R3["Living Status Dot<br/>(2s ease-in-out pulse, 1.0 to 1.35)"]
     end
 
     subgraph INTERACTIVE_STATES ["User-Driven Micro-Interactions"]
-        B0["Button Resting State<br/>(box-shadow: 0 1px 3px rgba(0,0,0,0.06))"]
-        B1["Button Hover Lift<br/>(translateY(-1.5px) • shadow-accent 0 8px 20px)"]
-        B2["Button Active Feedback<br/>(scale(0.985) • tactile compression)"]
+        B0["Button Resting State<br/>(subtle elevation shadow)"]
+        B1["Button Hover Lift<br/>(accent highlight & hover shadow)"]
+        B2["Button Active Feedback<br/>(tactile compression scale)"]
         
-        D0["DropZone Idle<br/>(1px dashed border • bg-surface)"]
-        D1["DropZone DragOver<br/>(scale(1.01) • 2px solid accent • subtle glow)"]
+        D0["DropZone Idle<br/>(1px dashed border & surface fill)"]
+        D1["DropZone DragOver<br/>(highlighted 2px accent border & glow)"]
     end
 
-    subgraph PAGE_TRANSITIONS ["Staggered Entrance Pipeline"]
-        P0["Route Change Triggered"]
-        P1["Opacity: 0 ➔ 1<br/>(duration: 0.7s, ease: [0.16, 1, 0.3, 1])"]
-        P2["Y-Offset: 28px ➔ 0px<br/>(Staggered children: 0.1s step)"]
+    subgraph PAGE_TRANSITIONS ["Entrance & Sheet Pipeline"]
+        P0["Route / Modal Triggered"]
+        P1["Fade / Bottom-Sheet Slide<br/>(GPU-composited transform & opacity)"]
+        P2["Viewport-Anchored Safe Insets<br/>(iOS & Android adaptive fit)"]
     end
 
     B0 -->|"Pointer Enter"| B1
@@ -861,21 +886,23 @@ CREATE INDEX idx_pg_files_client_id ON files(client_id);
 
 ---
 
-## 13. Testing & Quality Assurance Matrix (178 Automated Tests)
+## 13. Testing & Quality Assurance Matrix (201 Automated Unit & Integration Tests)
 
 | Test Suite File | Domain & Architecture Layer | Test Count | Result |
 |:---|:---|:---:|:---:|
-| `tests/crypto-roundtrip.mjs` | Client-Side Cryptography Roundtrip | 10 | **10 / 10 PASS (100%)** |
-| `tests/smart-optimizer.test.mjs` | 13-Tier Transfer Sizing Matrix | 75 | **75 / 75 PASS (100%)** |
-| `tests/preview-and-states.test.mjs` | State Machine & In-Browser Preview | 70 | **70 / 70 PASS (100%)** |
-| `tests/test_database_scalability.py` | SQLite WAL, Composite Indexes & Metrics | 6 | **6 / 6 PASS (100%)** |
-| `tests/test_backend.py` | API Endpoints & Core Transfer Flow | 1 | **1 / 1 PASS (100%)** |
-| `tests/test_security.py` | Token Hashing, Proofs & Path Traversal | 3 | **3 / 3 PASS (100%)** |
-| `tests/test_crypto_audit.py` | Cryptographic Entropy & IV Counter Derivation | 3 | **3 / 3 PASS (100%)** |
-| `tests/test_expiry_and_downloads.py` | Ephemeral Countdown TTL & Burn-on-Read | 5 | **5 / 5 PASS (100%)** |
-| `tests/test_concurrent_burn.py` | Concurrency Locks & Race Condition Guard | 1 | **1 / 1 PASS (100%)** |
-| `tests/test_user_quota_and_steps.py` | 1 GB Personal Quota & Step Tracking | 4 | **4 / 4 PASS (100%)** |
-| **TOTAL AUTOMATED TESTS** | **Comprehensive System Verification** | **178** | **178 / 178 PASS (100%)** |
+| `tests/crypto-roundtrip.mjs` | Client-Side Cryptography Roundtrip | 10 | **10 / 10 PASS** |
+| `tests/smart-optimizer.test.mjs` | 13-Tier Transfer Sizing Matrix | 75 | **75 / 75 PASS** |
+| `tests/preview-and-states.test.mjs` | State Machine & In-Browser Preview | 71 | **71 / 71 PASS** |
+| `tests/webrtc-framing.test.mjs` | WebRTC Sub-Packet Framing & Resume | 11 | **11 / 11 PASS** |
+| `tests/test_database_scalability.py` | SQLite WAL, Composite Indexes & Metrics | 6 | **6 / 6 PASS** |
+| `tests/test_backend.py` | API Endpoints & Core Transfer Flow | 1 | **1 / 1 PASS** |
+| `tests/test_security.py` | Token Hashing, Proofs & Path Traversal | 3 | **3 / 3 PASS** |
+| `tests/test_crypto_audit.py` | Cryptographic Entropy & IV Counter Derivation | 3 | **3 / 3 PASS** |
+| `tests/test_expiry_and_downloads.py` | Mandatory Countdown TTL & Burn-on-Read | 6 | **6 / 6 PASS** |
+| `tests/test_concurrent_burn.py` | Concurrency Locks & Race Condition Guard | 1 | **1 / 1 PASS** |
+| `tests/test_user_quota_and_steps.py` | 1 GB Personal Quota & Step Tracking | 4 | **4 / 4 PASS** |
+| `tests/test_security_and_signaling.py` | Socket.IO & HTTP Serverless P2P Signaling | 10 | **10 / 10 PASS** |
+| **TOTAL AUTOMATED TESTS** | **Comprehensive System Verification (+ Playwright E2E)** | **201** | **201 / 201 PASS** |
 
 ---
 
