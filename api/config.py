@@ -118,6 +118,7 @@ RATE_LIMITS = {
     "delete": (_get_int_env("RATE_LIMIT_DELETE_MAX", 30), _get_int_env("RATE_LIMIT_DELETE_WINDOW", 60)),
     "storage": (_get_int_env("RATE_LIMIT_STORAGE_MAX", 60), _get_int_env("RATE_LIMIT_STORAGE_WINDOW", 60)),
     "signaling_join": (_get_int_env("RATE_LIMIT_SIGNALING_MAX", 20), _get_int_env("RATE_LIMIT_SIGNALING_WINDOW", 60)),
+    "p2p_signal": (_get_int_env("RATE_LIMIT_P2P_SIGNAL_MAX", 1200), _get_int_env("RATE_LIMIT_P2P_SIGNAL_WINDOW", 60)),
 }
 
 # ─── Server Host and Port ───────────────────────────────────────────────────

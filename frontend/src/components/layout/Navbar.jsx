@@ -1,6 +1,6 @@
 import React, { memo } from 'react';
 import { Link } from 'react-router-dom';
-import { Zap, Upload, Download, BookOpen, Sun, Moon } from 'lucide-react';
+import { Zap, Upload, Download, History, BookOpen, Sun, Moon } from 'lucide-react';
 import brandLogo from '../../image/icons.png';
 
 /**
@@ -36,6 +36,9 @@ export const Navbar = memo(function Navbar({
           </Link>
           <Link to="/download" className={`nav-segmented-link ${navLinkClass('/download')}`}>
             <Download size={14} /> Receive
+          </Link>
+          <Link to="/history" className={`nav-segmented-link ${navLinkClass('/history')}`}>
+            <History size={14} /> History
           </Link>
           <Link
             to="/#how-to-use"

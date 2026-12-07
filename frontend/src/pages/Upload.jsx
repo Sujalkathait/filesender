@@ -8,6 +8,8 @@ import { isValidExpirySeconds } from '../utils/expiry';
 import { useFileUpload } from '../hooks/useFileUpload';
 import { useEncryptAndSend } from '../hooks/useEncryptAndSend';
 import { useP2PSession } from '../hooks/useP2PSession';
+import { api } from '../services/api';
+import { updateTransferInHistory } from '../services/transferHistory';
 import { ErrorAlert } from '../components/FeedbackStates';
 
 import { DropZone } from '../components/upload/DropZone';
@@ -54,6 +56,7 @@ function UploadPage() {
   const [p2pResult, setP2pResult] = useState(null);
   const [p2pShareUrl, setP2pShareUrl] = useState('');
   const [p2pError, setP2pError] = useState(null);
+  const [signalingTransport, setSignalingTransport] = useState('socketio');
   const [showGuideModal, setShowGuideModal] = useState(false);
   const [qrModalItem, setQrModalItem] = useState(null);
 
@@ -133,6 +136,20 @@ function UploadPage() {
   }, [searchParams]);
 
   useEffect(() => {
+    let active = true;
+    api.networkInfo().then((info) => {
+      if (active && info?.signaling_transport) {
+        setSignalingTransport(info.signaling_transport);
+      }
+    }).catch(() => {});
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    setP2pError(null);
+  }, [useP2P, expirySeconds, files.length]);
+
+  useEffect(() => {
     return () => stopP2P();
   }, [stopP2P]);
 
@@ -162,30 +179,56 @@ function UploadPage() {
       setShowConfirmModal(false);
       return;
     }
+    const expirySecs = Number(expirySeconds);
     setShowConfirmModal(false);
     setIsTransferring(true);
     setP2pError(null);
+    setFileError(null);
     try {
       if (useP2P) {
-        const { resultPayload, shareUrl: p2pUrl } = await startP2PSender({
-          files,
-          expirySeconds,
-          totalSelectedSize
-        });
-        setP2pResult(resultPayload);
-        setP2pShareUrl(p2pUrl);
+        try {
+          const { resultPayload, shareUrl: p2pUrl } = await startP2PSender({
+            files,
+            expirySeconds: expirySecs,
+            totalSelectedSize
+          });
+          setP2pResult(resultPayload);
+          setP2pShareUrl(p2pUrl);
+        } catch (p2pErr) {
+          const msg = String(p2pErr?.message || '');
+          const isSignalingHostErr =
+            msg.toLowerCase().includes('signaling') ||
+            msg.toLowerCase().includes('unavailable') ||
+            msg.toLowerCase().includes('failed to fetch') ||
+            msg.toLowerCase().includes('network');
+          if (isSignalingHostErr) {
+            // Auto-fallback to Encrypted Cloud Relay so sender is never trapped in a Retry loop
+            setUseP2P(false);
+            setStatusMessage('Direct P2P signaling unavailable; delivering via Encrypted Cloud Relay...');
+            await sendFiles({
+              files,
+              burnOnRead,
+              expirySeconds: expirySecs,
+              maxDownloads,
+              totalSelectedSize,
+              customSettings
+            });
+          } else {
+            throw p2pErr;
+          }
+        }
       } else {
         await sendFiles({
           files,
           burnOnRead,
-          expirySeconds,
+          expirySeconds: expirySecs,
           maxDownloads,
           totalSelectedSize,
           customSettings
         });
       }
     } catch (err) {
-      setP2pError(err?.message || 'Could not start Direct P2P transfer.');
+      setP2pError(err?.message || 'Could not start transfer.');
       stateMachine.transitionTo(TransferState.FAILED);
     } finally {
       setIsTransferring(false);
@@ -274,8 +317,8 @@ function UploadPage() {
 
       <div className="page-header">
         <h2>
-          {useP2P ? <Radio size={20} /> : <Upload size={20} />}
-          <span>{useP2P ? 'Send Nearby (P2P)' : 'Send Files'}</span>
+          <Upload size={20} />
+          <span>Send Files</span>
         </h2>
         <p>Client-side AES-256-GCM encryption up to 1 GB &amp; 20 files.</p>
       </div>
@@ -369,7 +412,10 @@ function UploadPage() {
 
               <VaultSettings
                 useP2P={useP2P}
-                setUseP2P={setUseP2P}
+                setUseP2P={(val) => {
+                  setUseP2P(val);
+                  setP2pError(null);
+                }}
                 expirySeconds={expirySeconds}
                 setExpirySeconds={(val) => {
                   setExpirySeconds(val);
@@ -377,6 +423,7 @@ function UploadPage() {
                 }}
                 isTransferring={isTransferring}
                 onOpenGuide={() => setShowGuideModal(true)}
+                signalingTransport={signalingTransport}
               />
 
               <TransferProgress
@@ -405,7 +452,7 @@ function UploadPage() {
                     </>
                   ) : useP2P ? (
                     <>
-                      <Radio size={17} /> {files.length > 1 ? `Send Nearby (${files.length} files)` : 'Send via Direct P2P'}
+                      <Radio size={17} /> {files.length > 1 ? `Send Direct P2P (${files.length} files)` : 'Send via Direct P2P'}
                     </>
                   ) : (
                     <>
@@ -423,8 +470,28 @@ function UploadPage() {
         <div style={{ marginBottom: 16 }}>
           <ErrorAlert
             message={error}
-            actionText={isOverLimit ? 'Clear Files' : hasValidExpiry ? 'Retry' : null}
-            onAction={isOverLimit ? handleClearAll : hasValidExpiry ? openConfirmation : null}
+            actionText={
+              isOverLimit
+                ? 'Clear Files'
+                : p2pError && useP2P
+                ? 'Switch to Cloud Relay'
+                : hasValidExpiry && !p2pError
+                ? 'Retry'
+                : null
+            }
+            onAction={
+              isOverLimit
+                ? handleClearAll
+                : p2pError && useP2P
+                ? () => {
+                    setUseP2P(false);
+                    setP2pError(null);
+                    setFileError(null);
+                  }
+                : hasValidExpiry && !p2pError
+                ? openConfirmation
+                : null
+            }
           />
         </div>
       )}
@@ -463,6 +530,12 @@ function UploadPage() {
           onCancel={async () => {
             if (activeResult.isP2P) {
               stopP2P();
+              if (activeResult.fileId) {
+                updateTransferInHistory(activeResult.fileId, { status: 'cancelled' });
+                try {
+                  window.dispatchEvent(new CustomEvent('fs:history-updated'));
+                } catch (_) {}
+              }
               handleClearAll();
               return;
             }

@@ -173,6 +173,34 @@ class DatabaseManager:
         conn.execute("CREATE INDEX IF NOT EXISTS idx_chunks_composite ON chunks(transfer_id, chunk_index)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_transfers_token_hash ON transfers(token_hash)")
 
+        # Stateless HTTP P2P Signaling tables (for serverless hosts without persistent WebSockets)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS p2p_rooms (
+                room TEXT PRIMARY KEY,
+                sender_peer_id TEXT,
+                receiver_peer_id TEXT,
+                meta_json TEXT,
+                ttl_seconds INTEGER NOT NULL,
+                expires_at REAL NOT NULL,
+                created_at REAL NOT NULL,
+                in_transfer INTEGER DEFAULT 0,
+                burned INTEGER DEFAULT 0,
+                expired INTEGER DEFAULT 0
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS p2p_signals (
+                seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                room TEXT NOT NULL,
+                sender_peer TEXT NOT NULL,
+                event_name TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                created_at REAL NOT NULL
+            )
+        """)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_p2p_signals_room_seq ON p2p_signals(room, seq)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_p2p_rooms_expires ON p2p_rooms(expires_at)")
+
         # Schema Version Tracking
         conn.execute(f"PRAGMA user_version = {self.SCHEMA_VERSION}")
 

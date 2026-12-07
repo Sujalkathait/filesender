@@ -9,6 +9,7 @@ import { generateKey, deriveFileId, createTransferCode } from '../crypto';
 import { packFiles } from '../fileManager';
 import { api } from '../services/api';
 import { TransferState } from '../stateMachine';
+import { saveTransferToHistory, updateTransferInHistory } from '../services/transferHistory';
 import { isValidExpirySeconds, computeClockOffsetMs } from '../utils/expiry';
 
 function buildIceServers(netInfo) {
@@ -71,10 +72,11 @@ export function useP2PSession(stateMachine = null) {
     setP2pStatus('Initializing Direct P2P session...');
 
     const netInfo = await api.networkInfo().catch(() => null);
-    if (!netInfo || netInfo.signaling_enabled === false) {
+    if (netInfo && netInfo.signaling_enabled === false) {
       setP2pState('error');
-      throw new Error('Direct P2P signaling is unavailable on this serverless host. Disable Direct P2P to use encrypted Cloud Relay.');
+      throw new Error('Direct P2P signaling is unavailable on this host. Switch to Cloud Relay.');
     }
+    const transportMode = netInfo?.signaling_transport || 'socketio';
 
     const packaged = await packFiles(files);
     const keyBundle = await generateKey();
@@ -88,12 +90,14 @@ export function useP2PSession(stateMachine = null) {
       roomCode,
       role: 'sender',
       ttlSeconds: expirySecs,
+      transportMode,
       iceServers: buildIceServers(netInfo),
       onSync: ({ serverNow, expiresAt, remainingSeconds }) => {
         const offset = computeClockOffsetMs({ serverNow, expiresAt, remainingSeconds });
         syncedOffsetMs = offset;
         if (expiresAt) syncedExpiresAt = expiresAt;
         setP2pSync({ expiresAt: syncedExpiresAt, clockOffsetMs: offset });
+        updateTransferInHistory(roomCode, { expiresAt: syncedExpiresAt });
       },
       onStatus: (msg) => {
         setP2pStatus(msg);
@@ -111,6 +115,8 @@ export function useP2PSession(stateMachine = null) {
         if (info?.verified) {
           setP2pState('complete');
           setP2pStatus('Direct P2P transfer delivered & verified.');
+          updateTransferInHistory(roomCode, { status: 'burned' });
+          window.dispatchEvent(new CustomEvent('fs:history-updated'));
         } else {
           setP2pState('complete');
           setP2pStatus('Direct P2P stream finished! Confirming receiver checksum...');
@@ -119,11 +125,15 @@ export function useP2PSession(stateMachine = null) {
       onBurned: (msg) => {
         setP2pState('burned');
         setP2pStatus(msg || 'Delivered & self-destructed (Burn After Read).');
+        updateTransferInHistory(roomCode, { status: 'burned' });
+        window.dispatchEvent(new CustomEvent('fs:history-updated'));
       },
       onExpired: (msg) => {
         setP2pState((prev) => {
           if (prev === 'complete' || prev === 'burned') return prev;
           setP2pStatus(msg || 'P2P session expired.');
+          updateTransferInHistory(roomCode, { status: 'expired' });
+          window.dispatchEvent(new CustomEvent('fs:history-updated'));
           return 'expired';
         });
       },
@@ -165,12 +175,13 @@ export function useP2PSession(stateMachine = null) {
     setP2pStatus('Ready! Waiting for receiver to connect...');
 
     const shareUrl = buildBestShareUrl(transferCode, keyBundle.password, netInfo, true);
+    const createdAtIso = new Date(Date.now() + syncedOffsetMs).toISOString();
     const resultPayload = {
       fileId: roomCode,
       transferId: roomCode,
       transferCode,
       originalName: packaged.name,
-      createdAt: new Date(Date.now() + syncedOffsetMs).toISOString(),
+      createdAt: createdAtIso,
       expiresAt: syncedExpiresAt,
       clockOffsetMs: syncedOffsetMs,
       originalSize: totalSelectedSize ?? packaged.blob.size,
@@ -185,6 +196,24 @@ export function useP2PSession(stateMachine = null) {
       expirySeconds: expirySecs,
       isP2P: true
     };
+
+    saveTransferToHistory({
+      fileId: roomCode,
+      transferCode,
+      shareUrl,
+      fileName: packaged.name,
+      fileSize: totalSelectedSize ?? packaged.blob.size,
+      fileCount: files.length,
+      createdAt: createdAtIso,
+      expiresAt: syncedExpiresAt,
+      expirySeconds: expirySecs,
+      burnOnRead: true,
+      transferType: 'p2p',
+      status: 'active',
+    });
+    try {
+      window.dispatchEvent(new CustomEvent('fs:history-updated'));
+    } catch (_) {}
 
     return { resultPayload, shareUrl };
   }, [stateMachine, stopP2P]);
@@ -225,6 +254,7 @@ export function useP2PSession(stateMachine = null) {
       const session = new WebRTCSession({
         roomCode: String(roomCode).toLowerCase(),
         role: 'receiver',
+        transportMode: netInfo?.signaling_transport || 'socketio',
         iceServers: buildIceServers(netInfo),
         onSync: (syncPayload) => {
           latestSync = { ...latestSync, ...syncPayload };

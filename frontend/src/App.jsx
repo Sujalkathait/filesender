@@ -18,6 +18,7 @@ const SpeedInsights = import.meta.env.VITE_VERCEL_ANALYTICS
 
 const UploadPage = lazy(() => import('./pages/Upload'));
 const DownloadPage = lazy(() => import('./pages/Download'));
+const HistoryPage = lazy(() => import('./pages/History'));
 
 function HomePage() {
   return (
@@ -135,7 +136,7 @@ function App() {
           <div className="ephemeral-banner animate-in" role="status">
             <div className="ephemeral-banner-content">
               <AlertTriangle size={16} />
-              <span>Temporary serverless storage active. Use Direct P2P for live transfers.</span>
+              <span>Serverless runtime active: Direct P2P &amp; short-lived Cloud Relay auto-wipe on expiry.</span>
             </div>
             <button
               type="button"
@@ -153,6 +154,7 @@ function App() {
             <Route path="/" element={<HomePage />} />
             <Route path="/upload" element={<UploadPage />} />
             <Route path="/download/:fileId?" element={<DownloadPage />} />
+            <Route path="/history" element={<HistoryPage />} />
           </Routes>
         </Suspense>
       </main>

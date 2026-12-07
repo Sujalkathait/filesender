@@ -51,36 +51,39 @@ class TransferService:
             conn.close()
 
     def get_user_storage_used(self, client_id: str) -> int:
-        """Calculate total original bytes stored for a specific user."""
+        """Calculate total original bytes stored for a specific user (excluding burned/expired files)."""
         if not client_id:
             return 0
         conn = self.db.get_connection()
         try:
-            row = conn.execute(
-                "SELECT COALESCE(SUM(original_size), 0) as total FROM files WHERE client_id = ? AND status != 'burned'",
+            rows = conn.execute(
+                "SELECT original_size, expires_at FROM files WHERE client_id = ? AND status != 'burned'",
                 (client_id,)
-            ).fetchone()
-            return int(row["total"]) if row else 0
+            ).fetchall()
+            return sum(int(r["original_size"] or 0) for r in rows if not is_expired(r["expires_at"]))
         finally:
             conn.close()
 
     def get_user_storage(self, client_id: str) -> dict:
-        """Retrieve personal storage usage stats for an anonymous client ID."""
+        """Retrieve personal storage usage stats and live active IDs for an anonymous client ID."""
         client_id = (client_id or "anonymous").strip()
-        used_bytes = self.get_user_storage_used(client_id)
-        max_bytes = PER_USER_MAX_STORAGE
-        rem_bytes = max(0, max_bytes - used_bytes)
         conn = self.db.get_connection()
-        file_count = 0
+        used_bytes = 0
+        active_ids = []
         try:
-            row = conn.execute(
-                "SELECT COUNT(*) as count FROM files WHERE client_id = ? AND status != 'burned'",
+            rows = conn.execute(
+                "SELECT id, original_size, expires_at FROM files WHERE client_id = ? AND status != 'burned'",
                 (client_id,)
-            ).fetchone()
-            file_count = int(row["count"]) if row else 0
+            ).fetchall()
+            for r in rows:
+                if not is_expired(r["expires_at"]):
+                    used_bytes += int(r["original_size"] or 0)
+                    active_ids.append(r["id"])
         finally:
             conn.close()
 
+        max_bytes = PER_USER_MAX_STORAGE
+        rem_bytes = max(0, max_bytes - used_bytes)
         return {
             "client_id": client_id,
             "used_bytes": used_bytes,
@@ -89,7 +92,8 @@ class TransferService:
             "max_mb": max_bytes // (1024 * 1024),
             "available_bytes": rem_bytes,
             "available_mb": rem_bytes // (1024 * 1024),
-            "file_count": file_count
+            "file_count": len(active_ids),
+            "active_file_ids": active_ids,
         }
 
     def check_user_quota(self, client_id: str, new_size: int):

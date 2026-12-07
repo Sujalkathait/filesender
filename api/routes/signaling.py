@@ -518,6 +518,7 @@ def register_signaling_handlers(socketio: SocketIO):
             if not room_data or request.sid not in room_data.get("members", []):
                 return
             room_data["members"].remove(request.sid)
+            emit("peer_disconnected", {"sid": request.sid}, to=room, include_self=False)
             if not room_data["members"]:
                 del active_rooms[room]
         leave_room(room)

@@ -124,6 +124,14 @@ class CleanupService:
                         except OSError:
                             pass
 
+            # 4. Purge expired HTTP P2P rooms and stale signal records
+            try:
+                from api.services.http_signaling_service import HttpSignalingService
+                HttpSignalingService(self.db).cleanup_expired(conn)
+                conn.commit()
+            except Exception:
+                pass
+
         except Exception as e:
             import logging
             logging.getLogger(__name__).exception("Cleanup pass failed: %s", e)

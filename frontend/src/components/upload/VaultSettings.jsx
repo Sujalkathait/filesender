@@ -13,7 +13,8 @@ export function VaultSettings({
   expirySeconds,
   setExpirySeconds,
   isTransferring,
-  onOpenGuide
+  onOpenGuide,
+  signalingTransport = 'socketio'
 }) {
   const hasValidExpiry = isValidExpirySeconds(expirySeconds);
   const selectedPreset = EXPIRY_PRESETS.find((p) => p.value === Number(expirySeconds));
@@ -41,7 +42,11 @@ export function VaultSettings({
           <Radio size={16} className="text-primary shrink-0" />
           <div>
             <div className="vault-toggle-name">Direct P2P (WebRTC)</div>
-            <div className="vault-toggle-sub">Stream device-to-device with zero server storage</div>
+            <div className="vault-toggle-sub">
+              {signalingTransport === 'http'
+                ? 'Stream directly peer-to-peer (HTTP signaling on serverless host)'
+                : 'Stream device-to-device with zero server storage'}
+            </div>
           </div>
         </div>
         <input

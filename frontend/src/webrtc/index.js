@@ -19,6 +19,7 @@ export class WebRTCSession {
     roomCode,
     role = 'sender',
     ttlSeconds = 0,
+    transportMode = 'socketio',
     iceServers = null,
     autoStart = false,
     onStatus,
@@ -36,6 +37,7 @@ export class WebRTCSession {
     this.roomCode = roomCode;
     this.role = role;
     this.ttlSeconds = Number(ttlSeconds) || 0;
+    this.transportMode = transportMode || 'socketio';
     this.iceServers = iceServers;
     this.autoStart = autoStart;
 
@@ -50,7 +52,7 @@ export class WebRTCSession {
     this.onSync = onSync || (() => {});
     this.onPeerJoined = onPeerJoined || (() => {});
 
-    this.signaling = new SignalingClient(this.serverUrl, this.roomCode, this.role, this.ttlSeconds);
+    this.signaling = new SignalingClient(this.serverUrl, this.roomCode, this.role, this.ttlSeconds, this.transportMode);
     this.peerManager = null;
     this.senderChannel = null;
     this.receiverChannel = null;

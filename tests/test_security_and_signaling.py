@@ -259,3 +259,80 @@ def test_signaling_mandatory_ttl_and_burn_sync():
     receiver.disconnect()
     late.disconnect()
     _clear_signaling_state()
+
+
+def test_http_polling_p2p_signaling_roundtrip_and_burn():
+    """Verify stateless HTTP polling signaling works end-to-end (used on Vercel serverless)."""
+    _clear_signaling_state()
+    app, _ = create_app()
+    client = app.test_client()
+    room = "0011223344556677"
+
+    # Missing or invalid expiry TTL must return 400
+    assert client.post(f"/api/v1/p2p/rooms/{room}/join", json={"role": "sender"}).status_code == 400
+    assert client.post(f"/api/v1/p2p/rooms/{room}/join", json={"role": "sender", "ttl_seconds": 99}).status_code == 400
+
+    # Sender joins with valid preset TTL (45s)
+    s_join = client.post(f"/api/v1/p2p/rooms/{room}/join", json={"role": "sender", "ttl_seconds": 45})
+    assert s_join.status_code == 200
+    s_data = s_join.get_json()
+    assert s_data["ttl_seconds"] == 45
+    sender_peer = s_data["peer_id"]
+    sender_seq = s_data["last_seq"]
+
+    # Sender publishes transfer metadata
+    m_res = client.post(
+        f"/api/v1/p2p/rooms/{room}/signal",
+        json={
+            "peer_id": sender_peer,
+            "event": "transfer_meta",
+            "data": {"meta": {"fileName": "serverless.bin", "fileSize": 1024, "iv": "aa" * 12, "salt": "bb" * 16}},
+        },
+    )
+    assert m_res.status_code == 200
+
+    # Discovery endpoint shows active HTTP P2P room with server sync
+    probe = client.get(f"/api/v1/p2p/rooms/{room}").get_json()
+    assert probe["active"] is True
+    assert probe["ttl_seconds"] == 45
+
+    # Receiver joins room and receives synced meta + server clock
+    r_join = client.post(f"/api/v1/p2p/rooms/{room}/join", json={"role": "receiver"})
+    assert r_join.status_code == 200
+    r_data = r_join.get_json()
+    assert r_data["peer_count"] == 2
+    assert r_data["meta"]["fileName"] == "serverless.bin"
+    receiver_peer = r_data["peer_id"]
+    receiver_seq = r_data["last_seq"]
+
+    # Sender polls room_joined event from receiver
+    s_poll = client.get(f"/api/v1/p2p/rooms/{room}/poll?peer_id={sender_peer}&after={sender_seq}").get_json()
+    assert any(ev["event"] == "room_joined" for ev in s_poll["events"])
+    sender_seq = s_poll["last_seq"]
+
+    # WebRTC offer/answer relay via HTTP polling
+    client.post(
+        f"/api/v1/p2p/rooms/{room}/signal",
+        json={"peer_id": sender_peer, "event": "webrtc_offer", "data": {"offer": {"type": "offer", "sdp": "v=0 ok"}}},
+    )
+    r_poll = client.get(f"/api/v1/p2p/rooms/{room}/poll?peer_id={receiver_peer}&after={receiver_seq}").get_json()
+    assert any(ev["event"] == "webrtc_offer" for ev in r_poll["events"])
+
+    # Transfer completion burns room and leave_room after burn stays idempotent 200
+    done_res = client.post(
+        f"/api/v1/p2p/rooms/{room}/signal",
+        json={"peer_id": receiver_peer, "event": "transfer_completed", "data": {"burned": True}},
+    )
+    assert done_res.status_code == 200 and done_res.get_json()["burned"] is True
+
+    leave_after_burn = client.post(
+        f"/api/v1/p2p/rooms/{room}/signal",
+        json={"peer_id": sender_peer, "event": "leave_room", "data": {}},
+    )
+    assert leave_after_burn.status_code == 200
+
+    burned_probe = client.get(f"/api/v1/p2p/rooms/{room}").get_json()
+    assert burned_probe["burned"] is True
+    assert client.post(f"/api/v1/p2p/rooms/{room}/join", json={"role": "receiver"}).status_code == 410
+
+    _clear_signaling_state()

@@ -32,7 +32,7 @@ export const FEATURE_EXPLANATIONS = [
     whatIsIt: 'Streams encrypted chunks directly between sender and receiver over WebRTC DataChannels.',
     whyUseIt: 'Zero intermediate file storage and direct LAN/WAN transfer speed with automatic resume.',
     howToUse: [
-      'Toggle Send Nearby (Direct P2P) on the Send page.',
+      'Toggle Direct P2P (WebRTC) inside Send Files.',
       'Select an expiry countdown and click Send.',
       'Keep the tab open while the recipient connects with the 6-digit code or QR.'
     ],

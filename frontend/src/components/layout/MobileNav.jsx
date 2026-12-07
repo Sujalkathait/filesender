@@ -1,6 +1,6 @@
 import React, { memo } from 'react';
 import { Link } from 'react-router-dom';
-import { Zap, Upload, Download, BookOpen } from 'lucide-react';
+import { Zap, Upload, Download, History } from 'lucide-react';
 
 /**
  * Mobile Bottom Navigation Component
@@ -10,7 +10,6 @@ import { Zap, Upload, Download, BookOpen } from 'lucide-react';
 export const MobileNav = memo(function MobileNav({
   currentPath,
   currentHash,
-  onScrollToSection,
   hidden = false
 }) {
   if (hidden) return null;
@@ -31,14 +30,9 @@ export const MobileNav = memo(function MobileNav({
         <Download size={20} />
         <span>Receive</span>
       </Link>
-      <Link
-        to="/#how-to-use"
-        onClick={(e) => onScrollToSection(e, 'how-to-use')}
-        className={`mobile-nav-item ${currentHash === '#how-to-use' ? 'active' : ''}`}
-        aria-label="How it works"
-      >
-        <BookOpen size={20} />
-        <span>Guide</span>
+      <Link to="/history" className={`mobile-nav-item ${navLinkClass('/history')}`} aria-label="Sent history">
+        <History size={20} />
+        <span>History</span>
       </Link>
     </nav>
   );

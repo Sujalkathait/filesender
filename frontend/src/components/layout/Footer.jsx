@@ -23,6 +23,7 @@ export const Footer = memo(function Footer({ onScrollToSection }) {
           <Link to="/">Home</Link>
           <Link to="/upload">Send</Link>
           <Link to="/download">Receive</Link>
+          <Link to="/history">History</Link>
           <Link to="/#how-to-use" onClick={(e) => onScrollToSection(e, 'how-to-use')}>
             How It Works
           </Link>

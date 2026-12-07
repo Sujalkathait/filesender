@@ -9,6 +9,8 @@ the global error handler in api/index.py converts them to JSON responses.
 
 import hmac
 import re
+import threading
+import time
 import urllib.parse
 
 # pyrefly: ignore [missing-import]
@@ -24,6 +26,8 @@ from api.errors import ApiError, PayloadTooLargeError, ConflictError, ForbiddenE
 from api.validation import validate_upload_form, validate_file_id, validate_access_proof
 from api.rate_limit import RateLimiter
 from api.services.transfer_service import TransferService
+from api.services.http_signaling_service import HttpSignalingService
+from api.services.cleanup_service import CleanupService
 from api.routes.signaling import get_room_status
 
 file_bp = Blueprint("files", __name__)
@@ -32,13 +36,35 @@ _VALID_CLIENT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,128}$")
 # These will be injected by create_app()
 _transfer_service: TransferService = None
 _rate_limiter: RateLimiter = None
+_http_signaling: HttpSignalingService = None
+_cleanup_lock = threading.Lock()
+_last_serverless_cleanup = 0.0
 
 
 def init_file_routes(transfer_service: TransferService, rate_limiter: RateLimiter):
     """Inject service dependencies into the blueprint (DIP)."""
-    global _transfer_service, _rate_limiter
+    global _transfer_service, _rate_limiter, _http_signaling
     _transfer_service = transfer_service
     _rate_limiter = rate_limiter
+    _http_signaling = HttpSignalingService(transfer_service.db)
+
+
+def _maybe_run_serverless_cleanup():
+    """Synchronously sweep expired files/rooms every 10s on serverless runtimes without daemon threads."""
+    global _last_serverless_cleanup
+    if not is_vercel or not _transfer_service:
+        return
+    now = time.time()
+    if now - _last_serverless_cleanup < 10.0:
+        return
+    with _cleanup_lock:
+        if time.time() - _last_serverless_cleanup < 10.0:
+            return
+        _last_serverless_cleanup = time.time()
+    try:
+        CleanupService(_transfer_service.db, _transfer_service.storage).run()
+    except Exception:
+        pass
 
 
 def _client_ip() -> str:
@@ -85,7 +111,8 @@ def root():
     return jsonify({
         "service": "FileNexa",
         "version": "3.0.0",
-        "signaling_supported": not is_vercel,
+        "signaling_supported": True,
+        "signaling_transport": "http" if is_vercel else "socketio",
         "features": [
             "webrtc-datachannel",
             "flask-websocket-signaling",
@@ -120,7 +147,8 @@ def network_info():
         "local_ips": get_local_ips() if not is_vercel else [],
         "port": DEFAULT_PORT,
         "is_lan_accessible": not is_vercel,
-        "signaling_enabled": not is_vercel,
+        "signaling_enabled": True,
+        "signaling_transport": "http" if is_vercel else "socketio",
         "stun_servers": STUN_SERVERS,
         "timestamp": get_utc_now_iso()
     }
@@ -135,6 +163,7 @@ def upload_file():
     if request.method == "OPTIONS":
         return ("", 204)
 
+    _maybe_run_serverless_cleanup()
     _rate_limiter.check("upload", _client_ip())
 
     if 'file' not in request.files:
@@ -162,6 +191,7 @@ def upload_init():
     if request.method == "OPTIONS":
         return ("", 204)
 
+    _maybe_run_serverless_cleanup()
     _rate_limiter.check("upload", _client_ip())
 
     data = request.get_json(silent=True) or dict(request.form)
@@ -181,6 +211,7 @@ def upload_chunk(transfer_id, chunk_index):
     if request.method == "OPTIONS":
         return ("", 204)
 
+    _maybe_run_serverless_cleanup()
     _rate_limiter.check("upload", _client_ip())
 
     if 'chunk' not in request.files:
@@ -207,6 +238,7 @@ def upload_complete(transfer_id):
     if request.method == "OPTIONS":
         return ("", 204)
 
+    _maybe_run_serverless_cleanup()
     _rate_limiter.check("upload", _client_ip())
 
     data = request.get_json(silent=True) or dict(request.form)
@@ -256,6 +288,7 @@ def get_file_info(file_id):
     if request.method == "OPTIONS":
         return ("", 204)
 
+    _maybe_run_serverless_cleanup()
     _rate_limiter.check("file_info", _client_ip())
     file_id = validate_file_id(file_id)
     proof = _request_access_proof()
@@ -267,8 +300,63 @@ def get_p2p_room(room_id):
     """Lightweight P2P signaling room discovery probe (always returns 200 JSON)."""
     if request.method == "OPTIONS":
         return ("", 204)
+    _maybe_run_serverless_cleanup()
     _rate_limiter.check("file_info", _client_ip())
-    return jsonify(get_room_status(room_id))
+    mem_status = get_room_status(room_id)
+    if mem_status.get("active") or mem_status.get("burned") or mem_status.get("expired"):
+        return jsonify(mem_status)
+    if _http_signaling:
+        http_status = _http_signaling.get_room_status(room_id)
+        if http_status:
+            return jsonify(http_status)
+    return jsonify(mem_status)
+
+
+@file_bp.route("/api/v1/p2p/rooms/<room_id>/join", methods=["POST", "OPTIONS"], strict_slashes=False)
+def join_http_p2p_room(room_id):
+    """Join or create an HTTP-backed P2P signaling room (used on serverless runtimes)."""
+    if request.method == "OPTIONS":
+        return ("", 204)
+    _maybe_run_serverless_cleanup()
+    _rate_limiter.check("file_info", _client_ip())
+    body = request.get_json(silent=True) or {}
+    res = _http_signaling.join_room(
+        room_id,
+        role=body.get("role", "receiver"),
+        ttl_seconds=body.get("ttl_seconds"),
+        peer_id=body.get("peer_id"),
+    )
+    return jsonify(res)
+
+
+@file_bp.route("/api/v1/p2p/rooms/<room_id>/signal", methods=["POST", "OPTIONS"], strict_slashes=False)
+def send_http_p2p_signal(room_id):
+    """Publish a WebRTC signaling event (offer/answer/ICE/meta/burn) via HTTP."""
+    if request.method == "OPTIONS":
+        return ("", 204)
+    _rate_limiter.check("p2p_signal", _client_ip())
+    body = request.get_json(silent=True) or {}
+    res = _http_signaling.post_signal(
+        room_id,
+        peer_id=body.get("peer_id", ""),
+        event_name=body.get("event", ""),
+        data=body.get("data"),
+    )
+    return jsonify(res)
+
+
+@file_bp.route("/api/v1/p2p/rooms/<room_id>/poll", methods=["GET", "OPTIONS"], strict_slashes=False)
+def poll_http_p2p_signals(room_id):
+    """Poll new signaling events from the remote peer over HTTP."""
+    if request.method == "OPTIONS":
+        return ("", 204)
+    _rate_limiter.check("p2p_signal", _client_ip())
+    peer_id = (request.args.get("peer_id") or "").strip()
+    try:
+        after_seq = int(request.args.get("after", 0))
+    except (TypeError, ValueError):
+        after_seq = 0
+    return jsonify(_http_signaling.poll_signals(room_id, peer_id, after_seq))
 
 
 @file_bp.route("/api/v1/files/<file_id>/content", methods=["GET", "OPTIONS"], strict_slashes=False)
@@ -326,6 +414,7 @@ def get_user_storage():
     if request.method == "OPTIONS":
         return ("", 204)
 
+    _maybe_run_serverless_cleanup()
     _rate_limiter.check("storage", _client_ip())
     client_id = _client_id()
     return jsonify(_transfer_service.get_user_storage(client_id))

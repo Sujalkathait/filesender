@@ -254,10 +254,10 @@ Open your browser at: **`http://localhost:5173`**
 
 ## 🧪 Automated Testing & Verification
 
-Filenexa includes a suite of **200 automated tests** covering cryptography, state machines, WebRTC framing, database transactions, and transfer optimization:
+Filenexa includes a suite of **201 automated tests** covering cryptography, state machines, WebRTC framing, database transactions, and transfer optimization:
 
 ```bash
-# 1. Run all Backend Pytest Suites (33 tests)
+# 1. Run all Backend Pytest Suites (34 tests)
 pytest -q
 
 # 2. Run Cryptographic Roundtrip Tests (10 tests)
@@ -276,7 +276,7 @@ node tests/webrtc-framing.test.mjs
 npm run build
 ```
 
-**Overall Test Results: 200 / 200 Passed (100% Pass Rate)**
+**Overall Test Results: 201 / 201 Passed (100% Pass Rate)**
 
 ---
 

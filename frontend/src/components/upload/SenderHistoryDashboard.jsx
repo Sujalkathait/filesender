@@ -1,22 +1,51 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Clock, Key, Copy, Trash2, CheckCircle2,
-  Flame, HardDrive, Eye
+  Flame, HardDrive, Eye, Radio, ShieldCheck, Timer, Send
 } from 'lucide-react';
 import { formatBytes } from '../../utils/format';
 import { copyToClipboard } from '../../utils/clipboard';
 import { formatCountdownClock } from '../../utils/expiry';
 import { api } from '../../services/api';
-import { getSenderHistory, removeTransferFromHistory, updateTransferInHistory, clearAllTransferHistory } from '../../services/transferHistory';
+import {
+  HISTORY_RETENTION_PRESETS,
+  getHistoryRetentionMs,
+  setHistoryRetentionMs,
+  sweepExpiredHistoryRecords,
+  removeTransferFromHistory,
+  updateTransferInHistory,
+  clearAllTransferHistory
+} from '../../services/transferHistory';
+import { EmptyState } from '../FeedbackStates';
+
+function formatAutoWipeRemaining(wipeAt, now) {
+  if (!wipeAt) return null;
+  const diffMs = Math.max(0, new Date(wipeAt).getTime() - now);
+  const totalSecs = Math.ceil(diffMs / 1000);
+  if (totalSecs <= 0) return 'Wiping...';
+  if (totalSecs >= 3600) {
+    const hrs = Math.floor(totalSecs / 3600);
+    const mins = Math.floor((totalSecs % 3600) / 60);
+    return `${hrs}h ${String(mins).padStart(2, '0')}m`;
+  }
+  return formatCountdownClock(totalSecs);
+}
 
 /**
  * SenderHistoryDashboard Component
- * Primary Responsibility: Display sender's transfer hub, monitoring active countdown timers
- * and providing quick code copy, QR display, and cancellation controls.
- * Note: Users never see download counts, download history, or internal transfer statistics.
+ * Shows all transfers sent from this device (Cloud Relay & Direct P2P),
+ * reconciles live burn/expiry status, and enforces automatic timed wiping when not manually deleted.
  */
-export function SenderHistoryDashboard({ onSelectTransferForQR, activeTransferId, onTransferCancelled }) {
+export function SenderHistoryDashboard({
+  onSelectTransferForQR,
+  activeTransferId,
+  onTransferCancelled,
+  alwaysShow = false
+}) {
+  const navigate = useNavigate();
   const [history, setHistory] = useState([]);
+  const [retentionMs, setRetentionMs] = useState(() => getHistoryRetentionMs());
   const [copiedId, setCopiedId] = useState(null);
   const [cancellingId, setCancellingId] = useState(null);
   const [confirmCancelId, setConfirmCancelId] = useState(null);
@@ -27,52 +56,113 @@ export function SenderHistoryDashboard({ onSelectTransferForQR, activeTransferId
   const [confirmClearHistory, setConfirmClearHistory] = useState(false);
   const [storageMessage, setStorageMessage] = useState(null);
   const [storageError, setStorageError] = useState(null);
+  const purgingDueRef = useRef(false);
 
-  const reloadHistory = () => {
-    setHistory(getSenderHistory());
-  };
+  const runHistorySweepAndReload = useCallback(async () => {
+    const { valid, dueForServerPurge } = sweepExpiredHistoryRecords();
+    setHistory(valid);
 
-  const fetchStorage = async () => {
+    if (dueForServerPurge.length > 0 && !purgingDueRef.current) {
+      purgingDueRef.current = true;
+      try {
+        for (const item of dueForServerPurge) {
+          if (item.ownerToken) {
+            await api.cancel(item.fileId, item.ownerToken).catch(() => {});
+          }
+        }
+        const refreshed = await api.getUserStorage().catch(() => null);
+        if (refreshed) setUserStorage(refreshed);
+      } finally {
+        purgingDueRef.current = false;
+      }
+    }
+  }, []);
+
+  const fetchStorage = useCallback(async () => {
     try {
       const data = await api.getUserStorage();
       setUserStorage(data);
+      const currentItems = sweepExpiredHistoryRecords().valid;
+      let updatedAny = false;
+      const ts = Date.now();
+      if (Array.isArray(data?.active_file_ids)) {
+        const activeSet = new Set(data.active_file_ids);
+        for (const item of currentItems) {
+          if (item.transferType !== 'p2p' && item.status === 'active' && !activeSet.has(item.fileId)) {
+            const expTs = item.expiresAt ? new Date(item.expiresAt).getTime() : 0;
+            const nextStatus = expTs && ts >= expTs ? 'expired' : 'burned';
+            updateTransferInHistory(item.fileId, { status: nextStatus });
+            updatedAny = true;
+          }
+        }
+      }
+      for (const item of currentItems) {
+        if (item.transferType === 'p2p' && item.status === 'active') {
+          const probe = await api.p2pRoomStatus(item.fileId).catch(() => null);
+          if (probe?.burned) {
+            updateTransferInHistory(item.fileId, { status: 'burned' });
+            updatedAny = true;
+          } else if (probe?.expired || (item.expiresAt && new Date(item.expiresAt).getTime() <= ts && probe && !probe.active)) {
+            updateTransferInHistory(item.fileId, { status: 'expired' });
+            updatedAny = true;
+          }
+        }
+      }
+      if (updatedAny) {
+        setHistory(sweepExpiredHistoryRecords().valid);
+      }
     } catch (_) {}
-  };
+  }, []);
 
   useEffect(() => {
-    reloadHistory();
+    runHistorySweepAndReload();
     fetchStorage();
     const onUpdate = () => {
-      reloadHistory();
+      setRetentionMs(getHistoryRetentionMs());
+      runHistorySweepAndReload();
       fetchStorage();
     };
     window.addEventListener('fs:history-updated', onUpdate);
+    let tickCount = 0;
     const timer = setInterval(() => {
       setNow(Date.now());
+      runHistorySweepAndReload();
+      tickCount += 1;
+      if (tickCount % 5 === 0) {
+        fetchStorage();
+      }
     }, 1000);
     return () => {
       window.removeEventListener('fs:history-updated', onUpdate);
       clearInterval(timer);
     };
-  }, []);
+  }, [runHistorySweepAndReload, fetchStorage]);
 
   useEffect(() => {
-    if (!confirmClearStorage) return;
+    if (!confirmClearStorage) return undefined;
     const t = setTimeout(() => setConfirmClearStorage(false), 4000);
     return () => clearTimeout(t);
   }, [confirmClearStorage]);
 
   useEffect(() => {
-    if (!confirmClearHistory) return;
+    if (!confirmClearHistory) return undefined;
     const t = setTimeout(() => setConfirmClearHistory(false), 4000);
     return () => clearTimeout(t);
   }, [confirmClearHistory]);
 
   useEffect(() => {
-    if (!confirmCancelId) return;
+    if (!confirmCancelId) return undefined;
     const t = setTimeout(() => setConfirmCancelId(null), 4000);
     return () => clearTimeout(t);
   }, [confirmCancelId]);
+
+  const handleChangeRetention = (nextMs) => {
+    const applied = setHistoryRetentionMs(nextMs);
+    setRetentionMs(applied);
+    runHistorySweepAndReload();
+    setStorageMessage(`Auto-wipe timer updated to ${HISTORY_RETENTION_PRESETS.find((p) => p.value === applied)?.label || '1 hour'}.`);
+    setTimeout(() => setStorageMessage(null), 3500);
+  };
 
   const handleCopyCode = async (code, fileId) => {
     if (!code) return;
@@ -100,7 +190,7 @@ export function SenderHistoryDashboard({ onSelectTransferForQR, activeTransferId
           ownerToken = sessionStorage.getItem(`fs_owner_${item.fileId}`);
         } catch (_) {}
       }
-      if (ownerToken) {
+      if (ownerToken && item.transferType !== 'p2p') {
         await api.cancel(item.fileId, ownerToken).catch((err) => {
           if (err.status !== 404) throw err;
         });
@@ -109,10 +199,10 @@ export function SenderHistoryDashboard({ onSelectTransferForQR, activeTransferId
         sessionStorage.removeItem(`fs_owner_${item.fileId}`);
       } catch (_) {}
       updateTransferInHistory(item.fileId, { status: 'cancelled' });
-      reloadHistory();
+      runHistorySweepAndReload();
       await fetchStorage();
       onTransferCancelled?.(item.fileId);
-      setStorageMessage(`Purged "${item.fileName}" from server.`);
+      setStorageMessage(`Purged "${item.fileName}".`);
       setTimeout(() => setStorageMessage(null), 4000);
     } catch (err) {
       setStorageError(err.message || 'Could not cancel server transfer.');
@@ -136,10 +226,10 @@ export function SenderHistoryDashboard({ onSelectTransferForQR, activeTransferId
     try {
       const res = await api.clearUserStorage();
       clearAllTransferHistory();
-      reloadHistory();
+      runHistorySweepAndReload();
       await fetchStorage();
       window.dispatchEvent(new CustomEvent('fs:history-updated'));
-      setStorageMessage(`Storage wiped! Freed ${res.freed_mb ?? usedMb} MB. Quota reset to 0 MB / 1024 MB.`);
+      setStorageMessage(`Data wiped! Freed ${res.freed_mb ?? usedMb} MB. Storage reset to 0 MB / 1024 MB.`);
       setTimeout(() => setStorageMessage(null), 4000);
     } catch (err) {
       setStorageError(err.message || 'Could not clear storage');
@@ -156,19 +246,21 @@ export function SenderHistoryDashboard({ onSelectTransferForQR, activeTransferId
     }
     setConfirmClearHistory(false);
     clearAllTransferHistory();
-    reloadHistory();
+    runHistorySweepAndReload();
   };
 
   const handleRemoveRecord = (fileId) => {
     removeTransferFromHistory(fileId);
-    reloadHistory();
+    runHistorySweepAndReload();
   };
 
-  if (history.length === 0 && (!userStorage || userStorage.used_bytes === 0)) {
+  if (!alwaysShow && history.length === 0 && (!userStorage || userStorage.used_bytes === 0)) {
     return null;
   }
 
-  const formatRemainingTime = (expiresAt) => {
+  const formatRemainingTime = (expiresAt, status) => {
+    if (status === 'burned') return 'Burned';
+    if (status === 'cancelled') return 'Cancelled';
     if (!expiresAt) return 'Expired';
     const diff = new Date(expiresAt).getTime() - now;
     if (diff <= 0) return 'Expired';
@@ -182,11 +274,11 @@ export function SenderHistoryDashboard({ onSelectTransferForQR, activeTransferId
   const usedLabel = usedBytes > 0 && usedMb === 0 ? '<1' : usedMb;
 
   return (
-    <div className="sender-history-section animate-in" aria-label="Active Transfers Dashboard">
+    <div className={`sender-history-section animate-in ${alwaysShow ? 'sender-history-section--standalone' : ''}`} aria-label="Sent History Dashboard">
       <div className="sender-history-header">
         <div className="sender-history-title-group">
           <HardDrive size={18} className="sender-history-icon" />
-          <h3 className="sender-history-title">My Shared Transfers</h3>
+          <h3 className="sender-history-title">Sent Transfers History</h3>
           <span className="badge badge-primary">{history.length}</span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -203,8 +295,8 @@ export function SenderHistoryDashboard({ onSelectTransferForQR, activeTransferId
               {isClearingStorage
                 ? 'Wiping...'
                 : confirmClearStorage
-                ? 'Confirm Wipe 1024 MB?'
-                : `Clear My Storage (${usedLabel} MB / ${maxMb} MB)`}
+                ? 'Confirm Wipe Data?'
+                : `Wipe Storage (${usedLabel} / ${maxMb} MB)`}
             </span>
           </button>
           <button
@@ -212,141 +304,192 @@ export function SenderHistoryDashboard({ onSelectTransferForQR, activeTransferId
             className={`btn ${confirmClearHistory ? 'btn-danger' : 'btn-ghost'} btn-xs`}
             onClick={handleClearHistory}
             disabled={history.length === 0}
-            title="Clear local transfer history"
+            title="Clear local sent history"
           >
             {confirmClearHistory ? 'Confirm Clear?' : 'Clear History'}
           </button>
         </div>
       </div>
 
+      {/* Timed Auto-Wipe Policy Bar */}
+      <div className="history-retention-bar" role="region" aria-label="History Auto-Wipe Policy">
+        <div className="history-retention-label">
+          <Timer size={14} className="text-primary shrink-0" />
+          <span>Auto-wipe un-deleted history after:</span>
+        </div>
+        <div className="history-retention-pills" role="radiogroup" aria-label="Auto-wipe timer">
+          {HISTORY_RETENTION_PRESETS.map((preset) => (
+            <button
+              key={preset.value}
+              type="button"
+              role="radio"
+              aria-checked={retentionMs === preset.value}
+              onClick={() => handleChangeRetention(preset.value)}
+              className={`history-wipe-pill ${retentionMs === preset.value ? 'active' : ''}`}
+            >
+              {preset.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
       {storageMessage && (
-        <div style={{ padding: '0 8px 12px', fontSize: '0.78rem', color: 'var(--success-fg, #10b981)', fontWeight: 500 }}>
+        <div className="history-feedback-ok">
           ✓ {storageMessage}
         </div>
       )}
       {storageError && (
-        <div style={{ padding: '0 8px 12px', fontSize: '0.78rem', color: 'var(--danger-fg, #ef4444)', fontWeight: 500 }}>
+        <div className="history-feedback-err">
           {storageError}
         </div>
       )}
 
-      <div className="sender-history-grid">
-        {history.map((item) => {
-          const isExpired = item.expiresAt && new Date(item.expiresAt).getTime() <= now;
-          const isCancelled = item.status === 'cancelled';
-          const isBurn = Boolean(item.burnOnRead ?? item.burn_on_read) || item.maxDownloads === 1;
-          const isCurrent = item.fileId === activeTransferId;
+      {history.length === 0 ? (
+        <EmptyState
+          icon={Send}
+          title="No sent transfers yet"
+          description="Files you send via Cloud Relay or Direct P2P appear here with live countdowns and auto-wipe after your selected retention timer."
+          actionText="Send Files"
+          onAction={() => navigate('/upload')}
+        />
+      ) : (
+        <div className="sender-history-grid">
+          {history.map((item) => {
+            const isExpired = item.status === 'expired' || (item.expiresAt && new Date(item.expiresAt).getTime() <= now);
+            const isBurned = item.status === 'burned';
+            const isCancelled = item.status === 'cancelled';
+            const isInactive = isExpired || isBurned || isCancelled;
+            const isBurn = Boolean(item.burnOnRead ?? item.burn_on_read) || item.maxDownloads === 1;
+            const isP2P = item.transferType === 'p2p';
+            const isCurrent = item.fileId === activeTransferId;
+            const wipeLabel = formatAutoWipeRemaining(item.wipeAt, now);
 
-          return (
-            <div
-              key={item.fileId}
-              className={`sender-history-card ${isCurrent ? 'sender-history-card--current' : ''} ${isExpired || isCancelled ? 'sender-history-card--inactive' : ''}`}
-            >
-              <div className="history-card-top">
-                <div className="history-card-info">
-                  <div className="history-card-name-row">
-                    <strong className="history-card-name" title={item.fileName}>
-                      {item.fileName}
-                    </strong>
-                    {isCurrent && <span className="badge badge-emerald">Active Now</span>}
-                    {isCancelled && <span className="badge badge-danger">Cancelled</span>}
-                    {isExpired && !isCancelled && <span className="badge badge-slate">Expired</span>}
-                    {!isExpired && !isCancelled && isBurn && (
-                      <span className="badge badge-amber">
-                        <Flame size={12} /> Burn on Read
+            return (
+              <div
+                key={item.fileId}
+                className={`sender-history-card ${isCurrent ? 'sender-history-card--current' : ''} ${isInactive ? 'sender-history-card--inactive' : ''}`}
+              >
+                <div className="history-card-top">
+                  <div className="history-card-info">
+                    <div className="history-card-name-row">
+                      <strong className="history-card-name" title={item.fileName}>
+                        {item.fileName}
+                      </strong>
+                      {isCurrent && !isInactive && <span className="badge badge-emerald">Active</span>}
+                      {isP2P ? (
+                        <span className="badge badge-primary"><Radio size={11} /> P2P</span>
+                      ) : (
+                        <span className="badge badge-slate"><ShieldCheck size={11} /> Cloud</span>
+                      )}
+                      {isCancelled && <span className="badge badge-danger">Cancelled</span>}
+                      {isBurned && (
+                        <span className="badge badge-emerald">
+                          <Flame size={11} /> Burned
+                        </span>
+                      )}
+                      {isExpired && !isCancelled && !isBurned && <span className="badge badge-slate">Expired</span>}
+                    </div>
+                    <div className="history-card-meta">
+                      <span>{formatBytes(item.fileSize)}</span>
+                      <span className="dot-sep">•</span>
+                      <span>{item.fileCount} file{item.fileCount > 1 ? 's' : ''}</span>
+                      <span className="dot-sep">•</span>
+                      <span className="history-time-badge">
+                        <Clock size={12} /> {formatRemainingTime(item.expiresAt, item.status)}
                       </span>
+                      {wipeLabel && (
+                        <>
+                          <span className="dot-sep">•</span>
+                          <span className="history-wipe-badge" title="History record auto-wipe countdown">
+                            Wipes in {wipeLabel}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="history-code-strip">
+                  <span className="history-code-val">
+                    <Key size={13} /> {item.transferCode || item.fileId}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-xs"
+                    onClick={() => handleCopyCode(item.transferCode || item.fileId, item.fileId)}
+                    title="Copy 6-digit transfer code"
+                  >
+                    {copiedId === item.fileId ? (
+                      <>
+                        <CheckCircle2 size={12} style={{ color: 'var(--success-fg)' }} /> Copied
+                      </>
+                    ) : (
+                      <>
+                        <Copy size={12} /> Copy
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                <div className="history-card-footer">
+                  <div className="history-status-pill">
+                    {isCancelled ? (
+                      <span className="status-text text-muted">Deleted from server</span>
+                    ) : isBurned ? (
+                      <span className="status-text text-muted">Delivered &amp; burned</span>
+                    ) : isExpired ? (
+                      <span className="status-text text-muted">Auto-purged on expiry</span>
+                    ) : isBurn ? (
+                      <span className="status-text text-warning">Active • Burn on Read</span>
+                    ) : (
+                      <span className="status-text text-primary">Active &amp; Ready</span>
                     )}
                   </div>
-                  <div className="history-card-meta">
-                    <span>{formatBytes(item.fileSize)}</span>
-                    <span className="dot-sep">•</span>
-                    <span>{item.fileCount} file{item.fileCount > 1 ? 's' : ''}</span>
-                    <span className="dot-sep">•</span>
-                    <span className="history-time-badge">
-                      <Clock size={12} /> {formatRemainingTime(item.expiresAt)}
-                    </span>
+
+                  <div className="history-card-actions">
+                    {onSelectTransferForQR && !isInactive && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-xs"
+                        onClick={() => onSelectTransferForQR(item)}
+                        title="View QR Code and sharing link"
+                      >
+                        <Eye size={13} /> QR
+                      </button>
+                    )}
+
+                    {!isInactive ? (
+                      <button
+                        type="button"
+                        className="btn btn-danger btn-xs"
+                        onClick={() => handleCancelTransfer(item)}
+                        disabled={cancellingId === item.fileId}
+                        title="Cancel and permanently delete file"
+                      >
+                        <Trash2 size={13} />
+                        {cancellingId === item.fileId
+                          ? 'Purging...'
+                          : confirmCancelId === item.fileId
+                          ? 'Confirm Purge?'
+                          : 'Delete'}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-xs"
+                        onClick={() => handleRemoveRecord(item.fileId)}
+                        title="Remove from history list"
+                      >
+                        <Trash2 size={13} /> Remove
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
-
-              <div className="history-code-strip">
-                <span className="history-code-val">
-                  <Key size={13} /> {item.transferCode || item.fileId}
-                </span>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-xs"
-                  onClick={() => handleCopyCode(item.transferCode || item.fileId, item.fileId)}
-                  title="Copy 6-digit transfer code"
-                >
-                  {copiedId === item.fileId ? (
-                    <>
-                      <CheckCircle2 size={12} style={{ color: 'var(--success-fg)' }} /> Copied
-                    </>
-                  ) : (
-                    <>
-                      <Copy size={12} /> Copy
-                    </>
-                  )}
-                </button>
-              </div>
-
-              <div className="history-card-footer">
-                <div className="history-status-pill">
-                  {isCancelled ? (
-                    <span className="status-text text-muted">Deleted from server</span>
-                  ) : isExpired ? (
-                    <span className="status-text text-muted">Auto-purged on expiry</span>
-                  ) : isBurn ? (
-                    <span className="status-text text-warning">Active • Burn on Read</span>
-                  ) : (
-                    <span className="status-text text-primary">Active &amp; Ready</span>
-                  )}
-                </div>
-
-                <div className="history-card-actions">
-                  {onSelectTransferForQR && !isExpired && !isCancelled && (
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-xs"
-                      onClick={() => onSelectTransferForQR(item)}
-                      title="View QR Code and sharing link"
-                    >
-                      <Eye size={13} /> QR
-                    </button>
-                  )}
-
-                  {!isExpired && !isCancelled ? (
-                    <button
-                      type="button"
-                      className="btn btn-danger btn-xs"
-                      onClick={() => handleCancelTransfer(item)}
-                      disabled={cancellingId === item.fileId}
-                      title="Cancel and permanently delete file from server"
-                    >
-                      <Trash2 size={13} />
-                      {cancellingId === item.fileId
-                        ? 'Purging...'
-                        : confirmCancelId === item.fileId
-                        ? 'Confirm Purge?'
-                        : 'Cancel & Purge'}
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-xs"
-                      onClick={() => handleRemoveRecord(item.fileId)}
-                      title="Remove from history list"
-                    >
-                      <Trash2 size={13} /> Clear
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
-          );
-        })}
-      </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
