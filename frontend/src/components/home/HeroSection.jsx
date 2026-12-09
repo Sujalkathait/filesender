@@ -20,7 +20,7 @@ export const HeroSection = memo(function HeroSection() {
       </h1>
 
       <p className="hero-subtitle">
-        Browser-encrypted Cloud Relay &amp; Direct P2P transfers up to 1 GB &amp; 20 files with 6-digit OTP, live countdowns, and Burn-After-Read.
+        Fast, private file sharing directly from your browser. Send up to 20 files (1 GB total) with self-destructing links and one-time codes.
       </p>
 
       <div className="cta-buttons">

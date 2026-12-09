@@ -136,7 +136,7 @@ function App() {
           <div className="ephemeral-banner animate-in" role="status">
             <div className="ephemeral-banner-content">
               <AlertTriangle size={16} />
-              <span>Serverless runtime active: Direct P2P &amp; short-lived Cloud Relay auto-wipe on expiry.</span>
+              <span>Temporary transfers only: files are automatically deleted upon expiration.</span>
             </div>
             <button
               type="button"

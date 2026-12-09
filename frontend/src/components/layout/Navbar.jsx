@@ -45,7 +45,7 @@ export const Navbar = memo(function Navbar({
             onClick={(e) => onScrollToSection(e, 'how-to-use')}
             className={`nav-segmented-link ${currentHash === '#how-to-use' ? 'active' : ''}`}
           >
-            <BookOpen size={14} /> Guide
+            <BookOpen size={14} /> How It Works
           </Link>
         </div>
 
