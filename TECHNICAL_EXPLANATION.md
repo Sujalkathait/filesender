@@ -28,7 +28,7 @@
 
 ### 1.1 What is FileShare?
 - **Definition**: FileShare is a high-speed, zero-knowledge, encrypted file transfer web application.
-- **How it functions**: Users select files in their browser, the files are locked with military-grade encryption inside browser RAM, and the receiver downloads the files using a simple 6-digit PIN (`839201`) or dynamic QR code.
+- **How it functions**: Users follow the inline **How to Send** instructions on `/upload`, lock files in browser RAM with AES-256-GCM, and monitor their own refresh-persistent history panel on the side (with shared file counts, **Clear History**, **Delete**, and **`1 / 2 / 3 min` Auto-Wipe**). Receivers connect cleanly on `/download` using a 6-digit PIN (`Paste` + `Connect`) or share link.
 - **Zero Storage Footprint**: Files self-destruct immediately after download (Burn-After-Read) or auto-purge when their countdown timer expires (15 seconds to 3 minutes).
 
 ### 1.2 The Real-World Problems FileShare Solves
@@ -338,7 +338,7 @@ FileShare is modeled against the industry-standard **STRIDE** security framework
    - Alice's browser RAM stays flat at **~4 MB**.
 5. **Server Stitches File**: Alice calls `/complete`. The server writes the file to `/tmp/uploads` and records metadata in SQLite with `expires_at = now + 60s`.
 6. **Alice Shares Code**: Alice gives Bob the code `482910` or shows her screen with the dynamic QR code.
-7. **Bob Connects**: Bob enters `482910`. His browser derives the access proof and requests file info from `/api/v1/files/{id}`.
+7. **Bob Connects**: Bob enters or pastes `482910` on `/download` (`Paste` + `Connect`), or opens the shared link directly. His browser derives the access proof and requests file info from `/api/v1/files/{id}`.
 8. **Bob Previews**: Bob clicks "Preview". Browser streams ciphertext, decrypts it in memory, and displays the video in an HTML5 video modal.
 9. **Bob Saves to Disk**: Bob clicks "Save to Disk". The browser streams decrypted chunks directly to Bob's hard drive via the File System Access API.
 10. **Burn-on-Read Auto-Wipe**: The moment Bob's download finishes, the server executes an atomic transaction, marks the file as burned, and deletes the ciphertext from disk.
@@ -462,7 +462,7 @@ FileShare is modeled against the industry-standard **STRIDE** security framework
 49. **Why is the key stored in the URL hash fragment (`#key=`) instead of query parameters?**  
     *Answer*: Browsers never send the URL hash fragment to web servers in HTTP requests. This preserves Zero-Knowledge security.
 50. **How many automated tests validate the FileShare codebase?**  
-    *Answer*: **178 automated tests** (23 backend pytest tests and 155 frontend cryptographic, state machine, and optimizer tests) with a 100% pass rate.
+    *Answer*: **201 automated tests** (`34` backend Pytest tests + `167` frontend/Node tests across cryptographic roundtrips, preview & state machine transitions, the 13-tier Smart Transfer Optimizer, and WebRTC sub-packet framing) with a 100% pass rate, complemented by Playwright cross-device E2E verification.
 
 ---
 

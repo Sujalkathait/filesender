@@ -1,19 +1,18 @@
 import React from 'react';
-import { Copy, Key, QrCode } from 'lucide-react';
+import { Copy, Key } from 'lucide-react';
 import { parseTransferCode } from '../../crypto';
 import { InputOTP, InputOTPGroup, InputOTPSlot } from '../ui/input-otp';
 import { Spinner } from '../ui/spinner';
 
 /**
  * CodeSearchInput Component
- * 6-digit OTP input with full-URL/prefix paste parsing, clipboard paste, and QR scanner trigger.
+ * 6-digit OTP input with full-URL/prefix paste parsing and clipboard paste.
  */
 export function CodeSearchInput({
   codeInput,
   onChangeCodeInput,
   onSearchCode,
   onPasteClipboard,
-  onOpenScanner,
   isLoading,
   isDecrypting
 }) {
@@ -62,18 +61,6 @@ export function CodeSearchInput({
         >
           <Copy size={14} /> Paste
         </button>
-
-        {onOpenScanner && (
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={onOpenScanner}
-            disabled={isLoading || isDecrypting}
-            aria-label="Scan QR code"
-          >
-            <QrCode size={14} /> Scan QR
-          </button>
-        )}
 
         <button
           type="button"

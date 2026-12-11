@@ -46,12 +46,12 @@ We have prepared two in-depth guides for learning, viva questions, and technical
 
 - **Your Files Stay 100% Private:** Your files are locked (encrypted) inside your browser before they ever leave your computer or phone.
 - **The Server Never Sees Your Data:** The server only holds scrambled binary code (ciphertext). The server does not have the key and cannot read your files.
-- **Simple 6-Digit PIN or QR Code:** The receiver downloads the file by typing an easy 6-digit numeric PIN (like `839201`) or by scanning a dynamic QR code.
+- **Simple 6-Digit PIN & Share Links:** Receivers unlock files directly on `/download` by typing or pasting the 6-digit numeric PIN (like `839201`) or opening a shared link/QR URL — no receiver camera scanner needed.
 - **Large Files up to 1 GB:** You can send large files (videos, archives, high-res photos) without freezing your browser or crashing your phone.
 - **Up to 20 Files at Once:** You can select up to 20 files. They are packed together into one single encrypted bundle and downloaded as a clean `.zip` file.
 - **Self-Destruct (Burn-After-Read):** Once downloaded, files permanently wipe from the server. Senders must select an expiry timer (**15s, 30s, 45s, 54s, 1 min, 2 min, or 3 min**) before sending.
-- **Unified Send with Direct P2P & Cloud Relay:** Send from a single unified **Send Files** screen using encrypted **WebRTC Direct P2P** (Socket.IO on persistent hosts or stateless HTTP signaling on Vercel serverless), with seamless **Cloud Relay** fallback.
-- **Sent History & Auto-Wipe:** Track every Cloud Relay and P2P transfer in **History** (`/history`) with real-time burn/expiry status, instant deletion, and configurable timed **Auto-Wipe** (`1 min` to `24 hours`).
+- **Unified Send with Instructions & Direct P2P / Cloud Relay:** Send from a single **Send Files** workspace (`/upload`) with step-by-step **How to Send** instructions, encrypted **WebRTC Direct P2P** (Socket.IO on persistent hosts or stateless HTTP signaling on Vercel serverless), and seamless **Cloud Relay** fallback.
+- **Persistent Side History & 1–3 Min Auto-Wipe:** On `/upload`, view your own browser-scoped **Sent History** right beside the Send form (retained across page refreshes), complete with **Transfers / Files Shared / Total Data / Active** stats, individual **Delete**, **Clear History**, **Wipe Storage**, and **Auto-Wipe** presets (**`1 min`**, **`2 min`**, or **`3 min`**), plus a full `/history` view.
 
 ---
 
@@ -75,12 +75,12 @@ flowchart LR
     C --> D{"4. Unified Send Mode"}
     D -->|"Direct P2P (Socket.IO / HTTP)"| E["5a. WebRTC Stream"]
     D -->|"Cloud Relay / Fallback"| F["5b. Encrypted Relay Upload"]
-    E --> G["6. Share 6-Digit PIN or QR<br/>(Synced Countdown + History)"]
+    E --> G["6. Share 6-Digit PIN or Link<br/>(Side History + Synced Timer)"]
     F --> G
-    G --> H["7. Receiver Previews or Saves<br/>(Atomic Burn & Auto-Wipe)"]
+    G --> H["7. Receiver Previews or Saves<br/>(Atomic Burn & 1-3m Auto-Wipe)"]
 ```
 
-1. **Step 1 — Select Files & Mandatory Expiry**: Pick 1 to 20 files (up to 1 GB total) in the unified **Send Files** flow and choose a required countdown duration (**15s, 30s, 45s, 54s, 1 min, 2 min, or 3 min**).
+1. **Step 1 — Select Files & Mandatory Expiry**: Follow the **How to Send** instructions on `/upload`, pick 1 to 20 files (up to 1 GB total), and choose a required countdown duration (**15s, 30s, 45s, 54s, 1 min, 2 min, or 3 min**).
 2. **Step 2 — Client-Side Encryption**:
    - The browser generates a random 256-bit AES encryption key and a 6-digit numeric PIN (e.g. `839201`).
    - The PIN is converted into a Wrapping Key using PBKDF2-SHA-256 (600,000 iterations).
@@ -88,9 +88,9 @@ flowchart LR
 3. **Step 3 — Hybrid Transmission**:
    - **Direct P2P (WebRTC)**: Negotiates peers via Socket.IO WebSockets or serverless HTTP polling signaling, with seamless **Cloud Relay** fallback if signaling fails.
    - **Cloud Relay**: Uploads encrypted chunks to `/api/v1/transfers` or `/api/v1/files` alongside wrapped key metadata.
-4. **Step 4 — Sharing & History Tracking**: Share the 6-digit PIN or QR code with a server-synchronized countdown. Senders can monitor, cancel, or auto-wipe transfers on `/history`.
+4. **Step 4 — Sharing & Persistent Side History**: Share the 6-digit PIN, link, or sender QR code with a server-synchronized countdown. Senders see their own device-isolated transfer stats, **Delete**, **Clear History**, and **`1 / 2 / 3 min` Auto-Wipe** controls directly in the `/upload` side panel (even after refreshing the page) as well as on `/history`.
 5. **Step 5 — Receiver Preview, Save & Self-Destruct**:
-   - The recipient previews safely in memory (up to 2 non-destructive previews) or saves directly to disk.
+   - The recipient enters or pastes the 6-digit code on `/download` (`Paste` + `Connect`), previews safely in memory (up to 2 non-destructive previews), or saves directly to disk.
    - Saving immediately triggers **Burn-After-Read**, permanently wiping encrypted payloads and closing P2P rooms.
 
 ---
@@ -104,8 +104,8 @@ flowchart LR
 
 ### 2. 🔢 Easy 6-Digit OTP Transfer Codes
 - Formatted just like a banking SMS OTP: `839201`.
-- Senders can copy the code, copy complete instructions, or share directly to WhatsApp in 1 click.
-- Receivers can paste `839201`, `839-201`, `839 201`, or full links — the system automatically parses it.
+- Senders can copy the code, copy complete instructions, generate a QR code, or share directly to WhatsApp in 1 click.
+- Receivers enter or paste `839201`, `839-201`, `839 201`, or full links via the clean **Paste** + **Connect** controls on `/download` (with no receiver camera scanner clutter).
 
 ### 3. 📦 Smart Stream & Batch Processing
 - **Stream Processing (Large Files up to 1 GB)**:
@@ -133,10 +133,11 @@ flowchart LR
 - Once the receiver finishes downloading the file, the server executes an atomic lock, physically deletes the file from `/tmp/uploads`, and marks the record as burned.
 - If someone tries to download it a second time, they receive an `HTTP 410 Gone` error.
 
-### 8. 📜 Sent History, Timed Auto-Wipe & Instant Revocation
-- **Dedicated History Page (`/history`) & Upload Dashboard**: View every Cloud Relay and Direct P2P transfer sent from your browser along with its live expiry timer and real-time `Burned` / `Expired` / `Cancelled` status.
-- **Timed Auto-Wipe Policy**: Choose automatic cleanup retention (`1 min`, `5 min`, `15 min`, `1 hour`, or `24 hours`) to automatically purge un-deleted records and server uploads.
-- **Instant Revocation & Storage Wipe**: Senders receive a cryptographically random `owner_token` to run **"Cancel & Purge"** on individual uploads or **"Wipe Storage"** across their 1024 MB personal quota.
+### 8. 📜 Side History Panel, Share Stats, Timed Auto-Wipe & Instant Revocation
+- **Send Workspace Side Panel (`/upload`) & Dedicated History Page (`/history`)**: Desktop `/upload` shows a 2-column layout with **How to Send** instructions and controls on the left and a persistent **Your Sent History** side panel on the right (stacking cleanly on mobile). Refreshing `/upload` resets the send form while preserving your own `clientId`-isolated history on the side.
+- **Share Summary Metrics**: Displays live **Transfers**, **Files Shared**, **Total Data**, and **Active Now** counts alongside per-item burn, expiry, and cancellation status.
+- **Timed Auto-Wipe Policy**: Choose automatic cleanup retention (`1 min`, `2 min`, or `3 min`, defaulting to `3 min`) to automatically purge un-deleted records and server uploads.
+- **Instant Revocation, Clear History & Storage Wipe**: Senders can **Delete** individual active transfers using their cryptographic `owner_token`, **Clear History** locally, or **Wipe Storage** across their 1024 MB personal quota.
 
 ---
 
@@ -145,12 +146,12 @@ flowchart LR
 ```mermaid
 flowchart TD
     subgraph SENDER["1. Sender Client (React + Vite)"]
-        S1["Unified Send UI (/upload)"] --> S2["13-Tier Optimizer + 4 MB Slicer"]
+        S1["Send Workspace + Instructions (/upload)"] --> S2["13-Tier Optimizer + 4 MB Slicer"]
         S2 --> S3["Web Crypto (AES-256-GCM + PBKDF2)"]
         S3 --> S4{"Delivery Mode"}
         S4 -->|"Direct P2P"| W1["WebRTC DataChannel (ICE Restart + Resume)"]
         S4 -->|"Cloud Relay / Auto-Fallback"| B1["Flask Chunked REST Upload"]
-        S1 --> H1["Sent History & Auto-Wipe (/history)"]
+        S1 --> H1["Own Side History & 1-3m Auto-Wipe (/upload, /history)"]
     end
 
     subgraph SERVER["2. Ephemeral Backend (Flask + SQLite WAL)"]

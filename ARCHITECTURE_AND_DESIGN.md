@@ -36,7 +36,7 @@
 10. [Networking Protocols & WebRTC Backpressure Engine](#10-networking-protocols--webrtc-backpressure-engine)
 11. [13-Tier Smart Transfer Optimization Pipeline](#11-13-tier-smart-transfer-optimization-pipeline)
 12. [Enterprise Scalability & Distributed PostgreSQL Roadmap](#12-enterprise-scalability--distributed-postgresql-roadmap)
-13. [Testing & Quality Assurance Matrix (178 Automated Tests)](#13-testing--quality-assurance-matrix-178-automated-tests)
+13. [Testing & Quality Assurance Matrix (201 Automated Tests)](#13-testing--quality-assurance-matrix-201-automated-unit--integration-tests)
 
 ---
 
@@ -73,7 +73,8 @@ The visual heartbeat of FileShare is the **Electric Blue gradient** (`#0052FF` â
 | `background` | `#FFFFFF` | `#09090B` | `--bg-app` | Primary application canvas |
 | `foreground` | `#09090B` | `#F4F4F6` | `--fg-default` | Primary text and headings |
 | `muted` | `#F8FAFC` | `#18181B` | `--bg-surface` | Secondary surfaces, drop zones, cards |
-| `muted-foreground` | `#64748B` | `#A1A1AA` | `--fg-muted` | Secondary descriptions, file metadata |
+| `muted-foreground` | `#526175` | `#94A3B8` | `--fg-muted` | WCAG AA secondary text & inactive nav links |
+| `success-fg` | `#047857` | `#34D399` | `--success-fg` | WCAG AA `Online` pill & success indicators |
 | `accent` | `#0052FF` | `#3B82F6` | `--accent` | Primary action color, active states, focus |
 | `accent-secondary` | `#4D7CFF` | `#60A5FA` | `--accent-secondary` | Gradient endpoint creating depth |
 | `accent-gradient` | `linear-gradient(135deg, #0052FF, #4D7CFF)` | `linear-gradient(135deg, #3B82F6, #60A5FA)` | `--accent-gradient` | Primary CTAs, badges, headline text clip |
@@ -178,7 +179,7 @@ Motion in FileShare is purposeful and communicates state transitions without del
 - **FR-7: Direct-to-Disk Streaming**: Employs the `File System Access API` (`showSaveFilePicker`) to stream decrypted bytes straight to disk, preventing RAM exhaustion.
 - **FR-8: Ephemeral Countdown Auto-Wipe**: Mandatory expiry timers (15s, 30s, 45s, 54s, 60s, 120s, 180s) trigger synchronized automatic deletion upon expiration.
 - **FR-9: Atomic Burn-After-Read**: Automatically unlinks disk files and invalidates database rows immediately upon first complete download.
-- **FR-10: Sender Management**: Senders can cancel active transfers anytime using an ephemeral `owner_token`.
+- **FR-10: Sender Side History, Stats & Management**: Upload workspace (`/upload`) pairs Send instructions with a persistent, `clientId`-isolated side history panel (also at `/history`) showing total transfers, shared file counts, bytes shared, **Delete** (via `owner_token`), **Clear History**, **Wipe Storage**, and **`1 / 2 / 3 min` Auto-Wipe**.
 - **FR-11: Quota Protection**: Enforces an active 1 GB storage limit per anonymous client ID.
 
 ### 2.2 Non-Functional Requirements (NFR)
@@ -476,26 +477,27 @@ This component map outlines the UI architecture and data flow across pages and a
 ```mermaid
 graph TD
     App["App Root (Routing, Theme & Global Context)"]
-    Nav["Navbar (Brand, Status Indicator, Links)"]
+    Nav["Navbar (Brand, Online Status, Home, Send, Receive, History, How It Works)"]
     MobNav["MobileNav (Bottom Bar: Home, Send, Receive, History)"]
     Foot["Footer ('Built by Sujal Kathait')"]
     Home["HomePage (Landing & Unified Send/Receive)"]
-    Up["UploadPage (Unified Send Flow & Progress)"]
+    Up["UploadPage (2-Column Split: Send + Persistent Side History)"]
     Down["DownloadPage (Receiver & Decryption Hub)"]
     Hist["HistoryPage (/history Sent Transfers & Auto-Wipe)"]
 
     Hero["HeroSection ('Send Files Safely with Filenexa.')"]
     How["HowToUseSection (Features, Steps & FAQ)"]
 
+    Instr["SendInstructionsCard (3-Step Upload Guide)"]
     DZ["DropZone ('Upload your files' â€¢ 1 GB Cap)"]
     SingleCard["SingleFileCard (File Preview, Size, Delete)"]
     QueueList["TransferQueueList (Multi-File Slices)"]
     Vault["VaultSettings (Mandatory Expiry & Direct P2P Toggle)"]
     Confirm["TransferConfirmModal (Pre-Send Summary)"]
     Result["ShareResultCard (6-Digit OTP, QR & Synced Timer)"]
-    HistDash["SenderHistoryDashboard (Timed Auto-Wipe & Storage Wipe)"]
+    HistDash["SenderHistoryDashboard (Stats Strip, Clear/Delete, 1-3m Auto-Wipe)"]
 
-    CodeIn["CodeSearchInput (6-Digit OTP, Paste & QR Scan)"]
+    CodeIn["CodeSearchInput (6-Digit OTP, Paste & Connect)"]
     FileCard["DownloadFileCard (Synced Countdown & Decrypt Actions)"]
     DecList["DecryptedFilesList (Save Single File / ZIP)"]
     PrevModal["FilePreviewModal (Zero-Burn Browser Preview)"]
@@ -512,6 +514,7 @@ graph TD
     Home --> Hero
     Home --> How
 
+    Up --> Instr
     Up --> DZ
     Up --> SingleCard
     Up --> QueueList

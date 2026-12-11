@@ -4,17 +4,17 @@
  * enforces automatic history & un-deleted data wiping when retention timer expires.
  */
 
+import { getOrCreateClientId } from '../utils/clientId';
+
 const STORAGE_KEY = 'fileshare_sender_history';
 const RETENTION_KEY = 'fileshare_history_retention_ms';
 const MAX_HISTORY_ITEMS = 30;
-export const DEFAULT_RETENTION_MS = 60 * 60 * 1000; // 1 hour
+export const DEFAULT_RETENTION_MS = 3 * 60 * 1000; // 3 min default retention
 
 export const HISTORY_RETENTION_PRESETS = [
   { value: 60 * 1000, label: '1 min' },
-  { value: 5 * 60 * 1000, label: '5 min' },
-  { value: 15 * 60 * 1000, label: '15 min' },
-  { value: 60 * 60 * 1000, label: '1 hour' },
-  { value: 24 * 60 * 60 * 1000, label: '24 hours' },
+  { value: 2 * 60 * 1000, label: '2 min' },
+  { value: 3 * 60 * 1000, label: '3 min' },
 ];
 
 export function getHistoryRetentionMs() {
@@ -36,16 +36,22 @@ export function setHistoryRetentionMs(retentionMs) {
   try {
     localStorage.setItem(RETENTION_KEY, String(valid));
     const items = getSenderHistoryRaw();
+    const currentClientId = getOrCreateClientId();
     const now = Date.now();
     const updated = items
       .map((item) => {
+        if (item.clientId && item.clientId !== currentClientId) return item;
         const createdTs = item.createdAt ? new Date(item.createdAt).getTime() : now;
         return {
           ...item,
+          clientId: currentClientId,
           wipeAt: new Date(createdTs + valid).toISOString(),
         };
       })
-      .filter((item) => new Date(item.wipeAt).getTime() > now);
+      .filter((item) => {
+        if (item.clientId && item.clientId !== currentClientId) return true;
+        return new Date(item.wipeAt).getTime() > now;
+      });
     localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
     window.dispatchEvent(new CustomEvent('fs:history-updated'));
   } catch (_) {}
@@ -80,26 +86,45 @@ export function sweepExpiredHistoryRecords() {
   if (typeof localStorage === 'undefined') return { valid: [], dueForServerPurge: [] };
   const items = getSenderHistoryRaw();
   const retentionMs = getHistoryRetentionMs();
+  const currentClientId = getOrCreateClientId();
   const now = Date.now();
   const valid = [];
+  const otherClientItems = [];
   const dueForServerPurge = [];
+  let mutated = false;
 
   for (const item of items) {
+    if (item.clientId && item.clientId !== currentClientId) {
+      otherClientItems.push(item);
+      continue;
+    }
     const createdTs = item.createdAt ? new Date(item.createdAt).getTime() : now;
-    const wipeTs = item.wipeAt ? new Date(item.wipeAt).getTime() : createdTs + retentionMs;
-    if (wipeTs <= now) {
+    const cappedWipeTs = Math.min(
+      item.wipeAt ? new Date(item.wipeAt).getTime() : createdTs + retentionMs,
+      createdTs + retentionMs
+    );
+    if (cappedWipeTs <= now) {
+      mutated = true;
       cleanupSessionToken(item.fileId);
       if (item.status === 'active' && item.ownerToken && item.transferType !== 'p2p') {
         dueForServerPurge.push(item);
       }
     } else {
-      valid.push(item.wipeAt ? item : { ...item, wipeAt: new Date(wipeTs).toISOString() });
+      const normalizedWipeIso = new Date(cappedWipeTs).toISOString();
+      if (!item.clientId || item.wipeAt !== normalizedWipeIso) {
+        mutated = true;
+      }
+      valid.push({
+        ...item,
+        clientId: currentClientId,
+        wipeAt: normalizedWipeIso,
+      });
     }
   }
 
-  if (valid.length !== items.length) {
+  if (mutated) {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(valid));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify([...valid, ...otherClientItems]));
     } catch (_) {}
   }
 
@@ -119,8 +144,15 @@ export function getSenderHistory() {
 export function saveTransferToHistory(transfer) {
   if (typeof localStorage === 'undefined' || !transfer?.fileId) return;
   try {
-    const history = getSenderHistory();
-    const filtered = history.filter((item) => item.fileId !== transfer.fileId);
+    sweepExpiredHistoryRecords();
+    const currentClientId = getOrCreateClientId();
+    const allItems = getSenderHistoryRaw();
+    const ownFiltered = allItems.filter(
+      (item) => (!item.clientId || item.clientId === currentClientId) && item.fileId !== transfer.fileId
+    );
+    const otherItems = allItems.filter(
+      (item) => item.clientId && item.clientId !== currentClientId
+    );
     const retentionMs = getHistoryRetentionMs();
 
     const createdAt = transfer.createdAt || transfer.created_at || new Date().toISOString();
@@ -129,6 +161,7 @@ export function saveTransferToHistory(transfer) {
     const wipeAt = transfer.wipeAt || new Date(createdTs + retentionMs).toISOString();
 
     const newRecord = {
+      clientId: transfer.clientId || currentClientId,
       fileId: transfer.fileId,
       transferCode: transfer.transferCode,
       shareUrl: transfer.shareUrl || '',
@@ -145,8 +178,8 @@ export function saveTransferToHistory(transfer) {
       status: transfer.status || 'active',
     };
 
-    const updated = [newRecord, ...filtered].slice(0, MAX_HISTORY_ITEMS);
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+    const ownUpdated = [newRecord, ...ownFiltered].slice(0, MAX_HISTORY_ITEMS);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify([...ownUpdated, ...otherItems]));
   } catch (err) {
     console.warn('Could not save transfer to history:', err);
   }
@@ -155,10 +188,12 @@ export function saveTransferToHistory(transfer) {
 export function updateTransferInHistory(fileId, updates) {
   if (typeof localStorage === 'undefined' || !fileId) return;
   try {
-    const history = getSenderHistory();
+    sweepExpiredHistoryRecords();
+    const currentClientId = getOrCreateClientId();
+    const allItems = getSenderHistoryRaw();
     let changed = false;
-    const updated = history.map((item) => {
-      if (item.fileId === fileId) {
+    const updated = allItems.map((item) => {
+      if (item.fileId === fileId && (!item.clientId || item.clientId === currentClientId)) {
         changed = true;
         return { ...item, ...updates };
       }
@@ -174,8 +209,11 @@ export function removeTransferFromHistory(fileId) {
   if (typeof localStorage === 'undefined' || !fileId) return;
   try {
     cleanupSessionToken(fileId);
-    const history = getSenderHistory();
-    const filtered = history.filter((item) => item.fileId !== fileId);
+    const currentClientId = getOrCreateClientId();
+    const allItems = getSenderHistoryRaw();
+    const filtered = allItems.filter(
+      (item) => !(item.fileId === fileId && (!item.clientId || item.clientId === currentClientId))
+    );
     localStorage.setItem(STORAGE_KEY, JSON.stringify(filtered));
   } catch (_) {}
 }
@@ -183,8 +221,43 @@ export function removeTransferFromHistory(fileId) {
 export function clearAllTransferHistory() {
   if (typeof localStorage === 'undefined') return;
   try {
+    const currentClientId = getOrCreateClientId();
     const items = getSenderHistoryRaw();
-    items.forEach((item) => cleanupSessionToken(item.fileId));
-    localStorage.removeItem(STORAGE_KEY);
+    const remaining = [];
+    for (const item of items) {
+      if (!item.clientId || item.clientId === currentClientId) {
+        cleanupSessionToken(item.fileId);
+      } else {
+        remaining.push(item);
+      }
+    }
+    if (remaining.length > 0) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(remaining));
+    } else {
+      localStorage.removeItem(STORAGE_KEY);
+    }
   } catch (_) {}
+}
+
+/**
+ * Compute aggregate stats for the current user's own transfer history.
+ */
+export function getHistorySummaryStats(items = [], now = Date.now()) {
+  let totalFiles = 0;
+  let totalBytes = 0;
+  let activeCount = 0;
+  for (const item of items) {
+    totalFiles += Math.max(1, Number(item.fileCount) || 1);
+    totalBytes += Math.max(0, Number(item.fileSize) || 0);
+    const isExp = item.status === 'expired' || (item.expiresAt && new Date(item.expiresAt).getTime() <= now);
+    if (item.status === 'active' && !isExp) {
+      activeCount += 1;
+    }
+  }
+  return {
+    totalTransfers: items.length,
+    totalFiles,
+    totalBytes,
+    activeCount,
+  };
 }

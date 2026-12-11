@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Upload, ArrowLeft, Lock, Trash2, Radio } from 'lucide-react';
+import { Upload, ArrowLeft, Lock, Trash2, Radio, Info } from 'lucide-react';
 import { copyToClipboard } from '../crypto';
 import { TransferStateMachine, TransferState } from '../stateMachine';
 import { detectFileType } from '../utils/fileType';
@@ -310,35 +310,51 @@ function UploadPage() {
     singleFileOptimization || (batchAnalysis.files.length > 0 ? batchAnalysis.files[0] : null);
 
   return (
-    <div className="page-container animate-in">
+    <div className="page-container upload-page-container animate-in">
       <button type="button" className="btn btn-secondary btn-sm back-btn" onClick={() => navigate('/')}>
         <ArrowLeft size={15} /> Back
       </button>
 
-      <div className="page-header">
-        <h2>
-          <Upload size={20} />
-          <span>Send Files</span>
-        </h2>
-        <p>Client-side AES-256-GCM encryption up to 1 GB &amp; 20 files.</p>
-      </div>
+      <div className="upload-split-layout">
+        <div className="upload-main-col">
+          <div className="page-header">
+            <h2>
+              <Upload size={20} />
+              <span>Send Files</span>
+            </h2>
+            <p>Client-side AES-256-GCM encryption up to 1 GB &amp; 20 files.</p>
+          </div>
 
-      <div className="wizard-steps" role="navigation" aria-label="Transfer Steps">
-        <div className={`step ${files.length === 0 && !activeResult ? 'active' : 'completed'}`}>
-          <span className="step-num">1</span>
-          <span className="step-label">Select</span>
-        </div>
-        <div className="step-line" />
-        <div className={`step ${files.length > 0 && !activeResult ? 'active' : activeResult ? 'completed' : ''}`}>
-          <span className="step-num">2</span>
-          <span className="step-label">Expiry &amp; Send</span>
-        </div>
-        <div className="step-line" />
-        <div className={`step ${activeResult ? 'active completed' : ''}`}>
-          <span className="step-num">3</span>
-          <span className="step-label">Share</span>
-        </div>
-      </div>
+          <div className="wizard-steps" role="navigation" aria-label="Transfer Steps">
+            <div className={`step ${files.length === 0 && !activeResult ? 'active' : 'completed'}`}>
+              <span className="step-num">1</span>
+              <span className="step-label">Select</span>
+            </div>
+            <div className="step-line" />
+            <div className={`step ${files.length > 0 && !activeResult ? 'active' : activeResult ? 'completed' : ''}`}>
+              <span className="step-num">2</span>
+              <span className="step-label">Expiry &amp; Send</span>
+            </div>
+            <div className="step-line" />
+            <div className={`step ${activeResult ? 'active completed' : ''}`}>
+              <span className="step-num">3</span>
+              <span className="step-label">Share</span>
+            </div>
+          </div>
+
+          {!activeResult && (
+            <div className="send-instructions-card" role="region" aria-label="Send File Instructions">
+              <div className="send-instructions-header">
+                <Info size={14} className="text-primary shrink-0" />
+                <span>How to Send</span>
+              </div>
+              <ol className="send-instructions-list">
+                <li><strong>Pick files:</strong> Up to 20 files (1 GB max), encrypted locally before upload.</li>
+                <li><strong>Set expiry:</strong> Pick Cloud Relay or Direct P2P and choose a 15s–3 min countdown.</li>
+                <li><strong>Share &amp; track:</strong> Share the 6-digit code or link; your own history stays visible on the side.</li>
+              </ol>
+            </div>
+          )}
 
       {!activeResult && (
         <>
@@ -556,16 +572,22 @@ function UploadPage() {
           p2pSync={p2pSync}
         />
       )}
+        </div>
 
-      <SenderHistoryDashboard
-        activeTransferId={activeResult?.fileId}
-        onSelectTransferForQR={(item) => setQrModalItem(item)}
-        onTransferCancelled={(fileId) => {
-          if (activeResult?.fileId === fileId) {
-            handleClearAll();
-          }
-        }}
-      />
+        <aside className="upload-history-col" aria-label="Your Sent History Side Panel">
+          <SenderHistoryDashboard
+            sidebar={true}
+            alwaysShow={true}
+            activeTransferId={activeResult?.fileId}
+            onSelectTransferForQR={(item) => setQrModalItem(item)}
+            onTransferCancelled={(fileId) => {
+              if (activeResult?.fileId === fileId) {
+                handleClearAll();
+              }
+            }}
+          />
+        </aside>
+      </div>
 
       <QRCodeModal
         isOpen={Boolean(qrModalItem)}

@@ -15,7 +15,8 @@ import {
   sweepExpiredHistoryRecords,
   removeTransferFromHistory,
   updateTransferInHistory,
-  clearAllTransferHistory
+  clearAllTransferHistory,
+  getHistorySummaryStats
 } from '../../services/transferHistory';
 import { EmptyState } from '../FeedbackStates';
 
@@ -41,7 +42,8 @@ export function SenderHistoryDashboard({
   onSelectTransferForQR,
   activeTransferId,
   onTransferCancelled,
-  alwaysShow = false
+  alwaysShow = false,
+  sidebar = false
 }) {
   const navigate = useNavigate();
   const [history, setHistory] = useState([]);
@@ -160,7 +162,7 @@ export function SenderHistoryDashboard({
     const applied = setHistoryRetentionMs(nextMs);
     setRetentionMs(applied);
     runHistorySweepAndReload();
-    setStorageMessage(`Auto-wipe timer updated to ${HISTORY_RETENTION_PRESETS.find((p) => p.value === applied)?.label || '1 hour'}.`);
+    setStorageMessage(`Auto-wipe timer updated to ${HISTORY_RETENTION_PRESETS.find((p) => p.value === applied)?.label || '3 min'}.`);
     setTimeout(() => setStorageMessage(null), 3500);
   };
 
@@ -272,16 +274,20 @@ export function SenderHistoryDashboard({
   const usedMb = userStorage ? userStorage.used_mb : 0;
   const maxMb = userStorage ? userStorage.max_mb : 1024;
   const usedLabel = usedBytes > 0 && usedMb === 0 ? '<1' : usedMb;
+  const stats = getHistorySummaryStats(history, now);
 
   return (
-    <div className={`sender-history-section animate-in ${alwaysShow ? 'sender-history-section--standalone' : ''}`} aria-label="Sent History Dashboard">
+    <div
+      className={`sender-history-section animate-in ${alwaysShow && !sidebar ? 'sender-history-section--standalone' : ''} ${sidebar ? 'sender-history-section--sidebar' : ''}`}
+      aria-label="Sent History Dashboard"
+    >
       <div className="sender-history-header">
         <div className="sender-history-title-group">
           <HardDrive size={18} className="sender-history-icon" />
-          <h3 className="sender-history-title">Sent Transfers History</h3>
-          <span className="badge badge-primary">{history.length}</span>
+          <h3 className="sender-history-title">Your Sent History</h3>
+          <span className="badge badge-primary">{stats.totalTransfers}</span>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <div className="sender-history-bulk-actions">
           <button
             type="button"
             className={`btn ${confirmClearStorage ? 'btn-danger' : 'btn-secondary'} btn-xs`}
@@ -311,11 +317,31 @@ export function SenderHistoryDashboard({
         </div>
       </div>
 
-      {/* Timed Auto-Wipe Policy Bar */}
+      {/* Share Summary Strip */}
+      <div className="history-stats-strip" role="region" aria-label="Share Summary">
+        <div className="history-stat-item">
+          <span className="history-stat-label">Transfers</span>
+          <strong className="history-stat-value">{stats.totalTransfers}</strong>
+        </div>
+        <div className="history-stat-item">
+          <span className="history-stat-label">Files Shared</span>
+          <strong className="history-stat-value">{stats.totalFiles}</strong>
+        </div>
+        <div className="history-stat-item">
+          <span className="history-stat-label">Total Data</span>
+          <strong className="history-stat-value">{formatBytes(stats.totalBytes)}</strong>
+        </div>
+        <div className="history-stat-item">
+          <span className="history-stat-label">Active Now</span>
+          <strong className="history-stat-value">{stats.activeCount}</strong>
+        </div>
+      </div>
+
+      {/* Timed Auto-Wipe Policy Bar (1 min / 2 min / 3 min) */}
       <div className="history-retention-bar" role="region" aria-label="History Auto-Wipe Policy">
         <div className="history-retention-label">
           <Timer size={14} className="text-primary shrink-0" />
-          <span>Auto-wipe un-deleted history after:</span>
+          <span>Auto-wipe after:</span>
         </div>
         <div className="history-retention-pills" role="radiogroup" aria-label="Auto-wipe timer">
           {HISTORY_RETENTION_PRESETS.map((preset) => (
@@ -348,9 +374,9 @@ export function SenderHistoryDashboard({
         <EmptyState
           icon={Send}
           title="No sent transfers yet"
-          description="Files you send via Cloud Relay or Direct P2P appear here with live countdowns and auto-wipe after your selected retention timer."
-          actionText="Send Files"
-          onAction={() => navigate('/upload')}
+          description="Your own shared files stay listed here across page refreshes with file counts, delete controls, and 1–3 min auto-wipe."
+          actionText={sidebar ? undefined : 'Send Files'}
+          onAction={sidebar ? undefined : () => navigate('/upload')}
         />
       ) : (
         <div className="sender-history-grid">

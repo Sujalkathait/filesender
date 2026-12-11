@@ -14,7 +14,6 @@ import { DownloadFileCard } from '../components/download/DownloadFileCard';
 import { DecryptedFilesList } from '../components/download/DecryptedFilesList';
 import { FilePreviewModal } from '../components/download/FilePreviewModal';
 import { ExpiredFileCard } from '../components/download/ExpiredFileCard';
-import { QRScannerModal } from '../components/download/QRScannerModal';
 
 /**
  * Download Page Orchestrator Component
@@ -29,7 +28,6 @@ function DownloadPage() {
   const lastSearchedCodeRef = useRef(null);
 
   const [showPreviewModal, setShowPreviewModal] = useState(false);
-  const [showScannerModal, setShowScannerModal] = useState(false);
   const [activePreviewItem, setActivePreviewItem] = useState(null);
   const [previewBundleFiles, setPreviewBundleFiles] = useState([]);
   const [activePreviewIndex, setActivePreviewIndex] = useState(0);
@@ -128,17 +126,6 @@ function DownloadPage() {
     } catch (_) {}
   };
 
-  const handleQrDetected = (rawScanned) => {
-    if (!rawScanned) return;
-    const val = String(rawScanned).trim();
-    const parsed = parseTransferCode(val);
-    const codeDisplay = parsed.valid && parsed.fileId
-      ? parsed.fileId.toUpperCase()
-      : val;
-    setCodeInput(codeDisplay);
-    handleSearchCode(val, parsed.key);
-  };
-
   const handleNewSearch = () => {
     closeAndRevokePreview();
     revokeDecryptedUrl();
@@ -189,7 +176,7 @@ function DownloadPage() {
 
       <div className="page-header">
         <h2><Download size={20} /> Receive Files</h2>
-        <p>Enter the 6-digit code or scan a QR code to decrypt and save.</p>
+        <p>Enter or paste the 6-digit transfer code to decrypt and save.</p>
       </div>
 
       <CodeSearchInput
@@ -197,7 +184,6 @@ function DownloadPage() {
         onChangeCodeInput={setCodeInput}
         onSearchCode={handleSearchCode}
         onPasteClipboard={handlePasteClipboard}
-        onOpenScanner={() => setShowScannerModal(true)}
         isLoading={isLoading}
         isDecrypting={isDecrypting}
       />
@@ -265,12 +251,6 @@ function DownloadPage() {
           closeAndRevokePreview();
           executeDownload(true);
         }}
-      />
-
-      <QRScannerModal
-        isOpen={showScannerModal}
-        onClose={() => setShowScannerModal(false)}
-        onCodeDetected={handleQrDetected}
       />
     </div>
   );
