@@ -1,6 +1,10 @@
 <div align="center">
 
-# 🔒 Filenexa
+<a href="https://filenexa.vercel.app/">
+  <img src="frontend/public/icons.png" alt="Filenexa Website Logo" width="110" />
+</a>
+
+# Filenexa
 
 ### Ultra-Fast, Zero-Knowledge Encrypted File Transfer
 **Send files directly between devices with End-to-End Encryption, Stream Processing, and Self-Destruction**
